@@ -1,17 +1,17 @@
-# RFC: Introduce the ub_nds Transport to Support NPU Direct NVMe-oF Storage for Ascend 910/950 and Future UB-Interconnect UB_SSD
+# RFC: Introduce the UBDIO Transport to Support NPU Direct NVMe-oF Storage for Ascend 910/950 and Future UB-Interconnect UB_SSD
 
 ## 1. Introduction
 
-This RFC proposes adding a `ub_nds` transport capability to the Mooncake Transfer Engine for **Ascend 910/950 chips and future UB-interconnect UB_SSD scenarios**: Ascend NPUs use the UBDIO user-space library to initiate DMA directly between NPU HBM and NVMe-oF block devices accessed over the UB interconnect, extending the remote SSD capacity of the KV Cache.
+This RFC proposes adding a UBDIO transport capability to the Mooncake Transfer Engine for **Ascend 910/950 chips and future UB-interconnect UB_SSD scenarios**: Ascend NPUs use the UBDIO user-space library to initiate DMA directly between NPU HBM and NVMe-oF block devices accessed over the UB interconnect, extending the remote SSD capacity of the KV Cache.
 
 The naming and scope conventions are as follows:
 
-- **Component and transport name**: `ub_nds`;
+- **Component and transport name**: UBDIO (code identifier `ubdio`);
 - **Code module**: `ubdio`, providing transport-framework-independent asynchronous I/O capability;
-- **Transport implementation**: `ub_nds_transport`, independent of `nvmeof_transport` and not sharing a compilation branch with the GDS/CUDA path;
+- **Transport implementation**: `ubdio_transport`, independent of `nvmeof_transport` and not sharing a compilation branch with the GDS/CUDA path;
 - **Coverage**: the Classic Transfer Engine (TE) path and the TENT path. Both share the `ubdio` module but adapt to their respective framework's transport contract; no common transport abstract base class is introduced;
 
-This proposal is enabled by the independent compile switch `USE_UB_NDS` and does not depend on `USE_NVMEOF`, CUDA, or SPDK.
+This proposal is enabled by the independent compile switch `USE_UBDIO` and does not depend on `USE_NVMEOF`, CUDA, or SPDK.
 
 ## 2. Background and Motivation
 
@@ -33,9 +33,9 @@ UBDIO channels are **thread-exclusive and bound to a single block-device handle*
 
 - **Classic TE**: the mainline `nvmeof_transport` provides only a cuFile-based GDS branch and depends on `USE_NVMEOF` and CUDA; the repository has no independent Ascend direct-storage transport.
 - **TENT**: the mainline already provides dynamic transport selection (`TransportSelector`), storage segments (`SegmentType::File`, GDS/io_uring), and a native UB/URMA transport for memory segments (`SegmentType::Memory`), but lacks a direct-storage backend for NVMe-oF block devices on Ascend NPUs.
-- **Coupling of a ub_nds branch**: implementing block-device direct storage as a conditional branch inside `nvmeof_transport` would couple it with the NVMe-oF/GDS protocol and compile flags and would not naturally cover TENT; the batch I/O interface model also cannot express the thread and lifecycle constraints of a channelized asynchronous model.
+- **Coupling of a UBDIO branch**: implementing block-device direct storage as a conditional branch inside `nvmeof_transport` would couple it with the NVMe-oF/GDS protocol and compile flags and would not naturally cover TENT; the batch I/O interface model also cannot express the thread and lifecycle constraints of a channelized asynchronous model.
 
-Therefore, the block-device direct-storage capability should be extracted into an independent `ubdio` module and `ub_nds_transport`, and integrated into Classic TE and TENT separately.
+Therefore, the block-device direct-storage capability should be extracted into an independent `ubdio` module and `ubdio_transport`, and integrated into Classic TE and TENT separately.
 
 ### 2.3 Relationship to Other Paths
 
@@ -44,11 +44,11 @@ Therefore, the block-device direct-storage capability should be extracted into a
 | GDS branch | NVIDIA GPU, Classic TE | cuFile / GDS | GPU/CPU ↔ file | `USE_NVMEOF` |
 | SPDK NoF | NVIDIA/SPDK, Store layer | SPDK user-space driver | DRAM ↔ NoF SSD | `USE_NOF` |
 | TENT UB | Host/device network, TENT memory segment | URMA/UB | Memory ↔ memory | `USE_UB` |
-| **This proposal: ub_nds** | **Ascend 910/950 chips and future UB-interconnect UB_SSD, Classic TE and TENT** | **UBDIO** | **NPU HBM / Host DDR ↔ (over UB interconnect) NVMe-oF block device** | **`USE_UB_NDS`** |
+| **This proposal: UBDIO** | **Ascend 910/950 chips and future UB-interconnect UB_SSD, Classic TE and TENT** | **UBDIO** | **NPU HBM / Host DDR ↔ (over UB interconnect) NVMe-oF block device** | **`USE_UBDIO`** |
 
-`ub_nds` and TENT's `UB` transport serve different scenarios: the former is a storage-segment transport (TENT `SegmentType::File`; block-device paths in this proposal), while the latter is a memory-segment (`SegmentType::Memory`) network transport; they are independent in TransportType, configuration, and selection.
+UBDIO and TENT's `UB` transport serve different scenarios: the former is a storage-segment transport (TENT `SegmentType::File`; block-device paths in this proposal), while the latter is a memory-segment (`SegmentType::Memory`) network transport; they are independent in TransportType, configuration, and selection.
 
-TENT's "file segment" here refers to the `SegmentType::File` / `FileSegmentDesc` storage-segment model, which addresses files or block devices by path and offset and does not require an underlying filesystem; `ub_nds` passes block-device paths (such as `/dev/nvmeXnY`). TENT has only two segment types, Memory and File; the File segment describes a storage medium (regular file or block device) by "path + offset", so `ub_nds`, as a block-device storage transport, reuses `SegmentType::File` / `FileSegmentDesc`.
+TENT's "file segment" here refers to the `SegmentType::File` / `FileSegmentDesc` storage-segment model, which addresses files or block devices by path and offset and does not require an underlying filesystem; UBDIO passes block-device paths (such as `/dev/nvmeXnY`). TENT has only two segment types, Memory and File; the File segment describes a storage medium (regular file or block device) by "path + offset", so UBDIO, as a block-device storage transport, reuses `SegmentType::File` / `FileSegmentDesc`.
 
 ## 3. Overall Design
 
@@ -57,10 +57,10 @@ TENT's "file segment" here refers to the `SegmentType::File` / `FileSegmentDesc`
 ```mermaid
 graph TB
     subgraph Classic["Classic Transfer Engine"]
-        MT[MultiTransport] --> T1[UBNDSTransport<br/>ub_nds_transport]
+        MT[MultiTransport] --> T1[UBDIOTransport<br/>ubdio_transport]
     end
     subgraph TENT["TENT"]
-        SEL[TransportSelector] --> T2[UBNDSTransport<br/>tent/transport/ub_nds]
+        SEL[TransportSelector] --> T2[UBDIOTransport<br/>tent/transport/ubdio]
     end
     subgraph Core["UBDIO User-Space Library"]
         LIFE[Lifecycle and device context]
@@ -76,18 +76,18 @@ graph TB
 
 - UBDIO provides transport-framework-independent asynchronous block-device I/O capability and does not define a unified transport abstraction;
 - Classic TE and TENT each implement their own `Transport` interface and map request semantics to `ubdio`;
-- `nvmeof_transport` keeps the GDS capability, while block-device direct storage is carried by the independent `ub_nds_transport`.
+- `nvmeof_transport` keeps the GDS capability, while block-device direct storage is carried by the independent `ubdio_transport`.
 
 ### 3.2 Code Boundaries and Naming
 
 | Item | Classic TE | TENT |
 |---|---|---|
-| Component name | `ub_nds` | `ub_nds` |
-| Transport class | `UBNDSTransport` | `UBNDSTransport` |
-| Transport name / protocol name | `ub_nds` | `ub_nds` |
-| Code location | `include/transport/ub_nds_transport/`, `src/transport/ub_nds_transport/` | `tent/include/tent/transport/ub_nds/`, `tent/src/transport/ub_nds/` |
-| Compile switch | `USE_UB_NDS` | `USE_UB_NDS` |
-| Segment model | Independent `ub_nds` protocol storage-segment (block device) description | TENT `SegmentType::File` |
+| Component name | `ubdio` | `ubdio` |
+| Transport class | `UBDIOTransport` | `UBDIOTransport` |
+| Transport name / protocol name | `ubdio` | `ubdio` |
+| Code location | `include/transport/ubdio_transport/`, `src/transport/ubdio_transport/` | `tent/include/tent/transport/ubdio/`, `tent/src/transport/ubdio/` |
+| Compile switch | `USE_UBDIO` | `USE_UBDIO` |
+| Segment model | Independent `ubdio` protocol storage-segment (block device) description | TENT `SegmentType::File` |
 
 UBDIO serves as the shared code module for both (independent directory/namespace `ubdio`), providing file/buffer handles, channels, and batch-task management, and avoiding UBDIO API details spreading into each transport implementation.
 
@@ -131,27 +131,27 @@ UBDIO serves as the shared code module for both (independent directory/namespace
 - Worker threads drain and destroy their thread-exclusive channels before returning;
 - The shutdown order is unified as: stop workers and drain channels → deregister files/buffers → `ubdio_deinit`.
 
-## 5. Classic TE: ub_nds_transport
+## 5. Classic TE: UBDIO transport
 
 ### 5.1 Integration
 
-- `UBNDSTransport` is an independent transport implementing the Classic TE `Transport` interface (`allocateBatchID`/`freeBatchID`/`submitTransfer`/`submitTransferTask`/`getTransferStatus`/`registerLocalMemory`/`unregisterLocalMemory`, etc.), with `getName()` returning `ub_nds`;
-- `MultiTransport::installTransport()` provides a `ub_nds` branch, installed by `TransferEngine` when `USE_UB_NDS` is enabled at compile time; it does not depend on `USE_NVMEOF`/`USE_CUDA`;
-- `USE_UB_NDS` compiles `ub_nds_transport` and `ubdio` sources and links AscendCL and the UBDIO user-space library; a test stub is provided for hardware-less environments and is used only for builds and unit tests, never on the production path.
+- `UBDIOTransport` is an independent transport implementing the Classic TE `Transport` interface (`allocateBatchID`/`freeBatchID`/`submitTransfer`/`submitTransferTask`/`getTransferStatus`/`registerLocalMemory`/`unregisterLocalMemory`, etc.), with `getName()` returning `ubdio`;
+- `MultiTransport::installTransport()` provides a UBDIO branch, installed by `TransferEngine` when `USE_UBDIO` is enabled at compile time; it does not depend on `USE_NVMEOF`/`USE_CUDA`;
+- `USE_UBDIO` compiles `ubdio_transport` and `ubdio` sources and links AscendCL and the UBDIO user-space library; a test stub is provided for hardware-less environments and is used only for builds and unit tests, never on the production path.
 
 ### 5.2 Segment Descriptor and Local Paths
 
-- Segment descriptors are published under the independent protocol name `ub_nds`, isolated from the existing `nvmeof` protocol;
-- `TransferMetadata::SegmentDesc` uses different buffer fields per protocol (memory protocols use `buffers`, `nvmeof` uses `nvmeof_buffers`), and `transfer_metadata.cpp` encodes/decodes by `protocol` branch; `NVMeoFBufferDesc` contains `file_path`, `length`, and `local_path_map`. The `ub_nds` protocol uses `ub_nds_buffers` in `SegmentDesc` to carry block-device buffer descriptions (`file_path`, `length`, `local_path_map`); `encodeSegmentDesc`/`decodeSegmentDesc`, dump, protocol comparison, and related tests cover this protocol branch.
+- Segment descriptors are published under the independent protocol name `ubdio`, isolated from the existing `nvmeof` protocol;
+- `TransferMetadata::SegmentDesc` uses different buffer fields per protocol (memory protocols use `buffers`, `nvmeof` uses `nvmeof_buffers`), and `transfer_metadata.cpp` encodes/decodes by `protocol` branch; `NVMeoFBufferDesc` contains `file_path`, `length`, and `local_path_map`. The `ubdio` protocol uses `ubdio_buffers` in `SegmentDesc` to carry block-device buffer descriptions (`file_path`, `length`, `local_path_map`); `encodeSegmentDesc`/`decodeSegmentDesc`, dump, protocol comparison, and related tests cover this protocol branch.
 - The segment descriptor follows the existing `nvmeof` file-buffer semantics: logical `file_path`, `length`, and `local_path_map`; each client resolves the local block-device path from `local_path_map[local_server_name]`;
-- `ub_nds_transport` caches `ubdio` file handles by `(segment_id, buffer_id)`, opening the local path on first use and registering the UBDIO handle.
+- `ubdio_transport` caches `ubdio` file handles by `(segment_id, buffer_id)`, opening the local path on first use and registering the UBDIO handle.
 
 ### 5.3 Submission Flow and Semantics
 
 ```mermaid
 sequenceDiagram
     participant App as Application
-    participant T as UBNDSTransport
+    participant T as UBDIOTransport
     participant U as UBDIO
     participant W as Device Worker
 
@@ -175,36 +175,36 @@ sequenceDiagram
 - **Status query**: `getTransferStatus` aggregates terminal states of the task's slices and computes transferred bytes without accessing channels, so it can be polled periodically;
 - **Failure semantics**: on missing segment descriptors, protocol mismatch, invalid local path, file-handle creation failure, or hard submission errors, return an error or mark only the corresponding task failed without affecting resources of other batches.
 
-## 6. TENT: ub_nds transport
+## 6. TENT: UBDIO transport
 
 ### 6.1 Adaptation Principles
 
-TENT's runtime uniformly handles request merging, transport selection, slicing, failover, and metrics; the `ub_nds` backend implements only data-plane movement and does not duplicate TENT control logic or reuse Classic TE's `Slice`/`BatchID` semantics.
+TENT's runtime uniformly handles request merging, transport selection, slicing, failover, and metrics; the UBDIO backend implements only data-plane movement and does not duplicate TENT control logic or reuse Classic TE's `Slice`/`BatchID` semantics.
 
 ### 6.2 Integration Points
 
 | Integration point | Design |
 |---|---|
-| TransportType | The enum in `tent/common/types.h` includes `UB_NDS` before the `kNumTransportTypes` sentinel, mapped to `"ub_nds"`; existing enum values remain unchanged. The C API constant (`TRANSPORT_*` in `transfer_engine.h`) and Python bindings include the corresponding value |
-| Transport implementation | `tent/include/tent/transport/ub_nds/` and `tent/src/transport/ub_nds/`; class `UBNDSTransport` inherits `tent::Transport` |
-| Build | Build artifact `tent_xport_ub_nds`, controlled by `USE_UB_NDS`, links `ubdio`, AscendCL, and the UBDIO library, and is added to `tent_transport_all` and the transport link list |
-| Loading | `transport_loader` creates the backend under `USE_UB_NDS` according to `transports/ub_nds/enable` (disabled by default) and places it in `transport_list_[UB_NDS]` |
-| Selection | The default `SegmentType::File` policy (currently `{GDS, IOURING}`) includes `ub_nds`, e.g. `["ub_nds", "gds", "io_uring"]`; `getSupportedTransports` includes `UB_NDS` |
+| TransportType | The enum in `tent/common/types.h` includes `UBDIO` before the `kNumTransportTypes` sentinel, mapped to `"ubdio"`; existing enum values remain unchanged. The C API constant (`TRANSPORT_*` in `transfer_engine.h`) and Python bindings include the corresponding value |
+| Transport implementation | `tent/include/tent/transport/ubdio/` and `tent/src/transport/ubdio/`; class `UBDIOTransport` inherits `tent::Transport` |
+| Build | Build artifact `tent_xport_ubdio`, controlled by `USE_UBDIO`, links `ubdio`, AscendCL, and the UBDIO library, and is added to `tent_transport_all` and the transport link list |
+| Loading | `transport_loader` creates the backend under `USE_UBDIO` according to `transports/ubdio/enable` (disabled by default) and places it in `transport_list_[UBDIO]` |
+| Selection | The default `SegmentType::File` policy (currently `{GDS, IOURING}`) includes `ubdio`, e.g. `["ubdio", "gds", "io_uring"]`; `getSupportedTransports` includes `UBDIO` |
 | Storage segment (File) | Consumes the path in TENT's `SegmentType::File` and `FileSegmentDesc` (`FileBufferDesc.path`/`length`/`offset`; block-device paths in this proposal), without introducing Classic TE protocol fields |
 
 ### 6.3 TENT Transport Contract
 
-- **Capability declaration**: declare `dram_to_file` (Host DDR) and `gpu_to_file` (NPU HBM; TENT's `AscendPlatform` currently maps NPU memory to `MTYPE_CUDA`, so `gpu_to_file` is used for the check); TENT's `SegmentType::File` selection uses this to determine whether `ub_nds` is available; capabilities must not be over-declared so failures can fall back to GDS/io_uring or other storage transports.
+- **Capability declaration**: declare `dram_to_file` (Host DDR) and `gpu_to_file` (NPU HBM; TENT's `AscendPlatform` currently maps NPU memory to `MTYPE_CUDA`, so `gpu_to_file` is used for the check); TENT's `SegmentType::File` selection uses this to determine whether `ubdio` is available; capabilities must not be over-declared so failures can fall back to GDS/io_uring or other storage transports.
 - **install / uninstall / quiesce**: `install` saves the control plane and configuration and initializes `ubdio`; `quiesce` drains in-flight I/O, stops workers, and destroys channels before memory and segment resources are released; `uninstall` performs final deregistration.
 - **allocateSubBatch / freeSubBatch**: on allocation, a SubBatch reserves `max_size` task slots; submission only appends tasks and keeps task addresses stable; `size()` returns the number of appended tasks; all tasks must be terminal before release.
 - **submitTransferTasks (all-or-nothing)**: all validation (capacity, segment type, file path, alignment, memory registration state, block-device handle availability) completes before submission; on validation failure, no task is appended and no I/O is generated; on success, tasks are appended and scheduled in request order. This guarantees TENT can safely fail over to another backend without duplicate execution.
 - **getTransferStatus**: read-only and repeatable; writes `transferred_bytes` before publishing `TransferStatusEnum::COMPLETED`; terminal states are stable and never regress.
-- **addMemoryBuffer / removeMemoryBuffer**: for local buffers accessible to UBDIO (NPU HBM, Host DDR), call `ubdio_buf_register`/`ubdio_buf_deregister` and register `UB_NDS` in the buffer's available transports; declare no capability for other locations.
+- **addMemoryBuffer / removeMemoryBuffer**: for local buffers accessible to UBDIO (NPU HBM, Host DDR), call `ubdio_buf_register`/`ubdio_buf_deregister` and register `UBDIO` in the buffer's available transports; declare no capability for other locations.
 - **Status publication**: completion status filled in by `ubdio` maps to TENT's `TransferStatusEnum`, converting completion events into task terminal states for TENT polling and failover.
 
 ## 7. Measurements
 
-The following measurements were obtained in a **950DT + UB_SSD** environment with the **GLM5.3 w4a4c8** workload; the DDR baseline uses `Ascend_Direct_Transport`, and UB_SSD is this proposal's `ub_nds` block-device path.
+The following measurements were obtained in a **950DT + UB_SSD** environment with the **GLM5.3 w4a4c8** workload; the DDR baseline uses `Ascend_Direct_Transport`, and UB_SSD is this proposal's UBDIO block-device path.
 
 ### 7.1 End-to-End Performance
 
@@ -230,7 +230,7 @@ UB_SSD's performance advantage over DDR mainly comes from higher bandwidth utili
 
 ### 7.2 Mooncake Benchmark Transfer Performance
 
-Requests are constructed according to the GLM5.3 w4a4c8 model workload (equivalent to 83968B/slice). Mooncake benchmark compares the put/get performance of DDR (`Ascend_Direct_Transport`) and UB_SSD (the `ub_nds` block-device path):
+Requests are constructed according to the GLM5.3 w4a4c8 model workload (equivalent to 83968B/slice). Mooncake benchmark compares the put/get performance of DDR (`Ascend_Direct_Transport`) and UB_SSD (the `ubdio` block-device path):
 
 | Transport | Mode | Number of keys | Total slices | total submit (ms) | total completion (ms) | Read/write bandwidth (GB/s) |
 |---|---|---:|---:|---:|---:|---:|
@@ -261,8 +261,8 @@ At small batch sizes (few keys), the per-submission/completion overhead of UB_SS
 
 Split into two stages in submission order:
 
-1. **Classic TE ub_nds_transport**: implement the `ubdio` module and the independent `ub_nds_transport`, and complete the `ub_nds` protocol segment descriptor, build switch, and tests; submitted as the first PR.
-2. **TENT ub_nds transport**: register `TransportType::UB_NDS`, integrate loading and selection, and implement sub-batches, all-or-nothing submission, status publication, memory registration, and `quiesce` per TENT's `Transport` contract, reusing the `ubdio` module. Submitted after the first item is merged.
+1. **Classic TE UBDIO transport**: implement the `ubdio` module and the independent `ubdio_transport`, and complete the `ubdio` protocol segment descriptor, build switch, and tests; submitted as the first PR.
+2. **TENT UBDIO transport**: register `TransportType::UBDIO`, integrate loading and selection, and implement sub-batches, all-or-nothing submission, status publication, memory registration, and `quiesce` per TENT's `Transport` contract, reusing the `ubdio` module. Submitted after the first item is merged.
 
 ## 9. References
 

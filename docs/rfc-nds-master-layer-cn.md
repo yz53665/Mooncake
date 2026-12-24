@@ -1,4 +1,4 @@
-# RFC: 扩展 Master 层 SegmentPool NoF 管理以支持 ub_nds 多 client 共享与 UBDIO 后端接入
+# RFC: 扩展 Master 层 SegmentPool NoF 管理以支持 UBDIO 多 client 共享与 UBDIO 后端接入
 
 ## 1. 引言
 
@@ -9,7 +9,7 @@
 1. 在 `SegmentPool` 的 NoF region 管理中增加多 client 共享引用计数（`client_refs`）；
 2. 在 Client/Store 侧通过现有 `NVMeoFInitiator` 抽象接入 `ubdio` 后端（`UbdioInitiator`），复用已有 `TransferSubmitter::submitNofOperation` 与 `NofWorkerPool`。
 
-传输层 `ub_nds` 数据搬运（`ubdio`、Classic TE/TENT 的 `ub_nds_transport`）由独立的 Transport 层提案负责；本提案只描述 Master 层扩展与 Store 客户端接入，不依赖具体传输实现细节。
+传输层 `ubdio` 数据搬运（`ubdio`、Classic TE/TENT 的 `ubdio_transport`）由独立的 Transport 层提案负责；本提案只描述 Master 层扩展与 Store 客户端接入，不依赖具体传输实现细节。
 
 本提案与社区 SPDK NoF 路线（[#1940](https://github.com/kvcache-ai/Mooncake/issues/1940)、[#2084](https://github.com/kvcache-ai/Mooncake/pull/2084)）互补不重叠。
 
@@ -25,7 +25,7 @@
 - **心跳与故障卸载**：`RunNofHeartbeatTick()` 按 `nof_heartbeat_interval_sec`（默认 10s）、`nof_heartbeat_probe_timeout_ms`（默认 1000ms）、`nof_heartbeat_failures_threshold`（默认 3）运行；每 tick 最多探测一个 OK 状态的 NoF segment（轮询并按 segment 分散首次探测），连续失败超过阈值后调用 `TryUnmountNoFSegmentByHeartbeat`，依次执行 `PrepareUnmount`、`ClearInvalidHandlesLocked`、`txn.Commit()` 并清理 `nof_heartbeat_states_`。主线没有 `ForceUnmountSegment`、`ScopedNoFSegmentAccess` 或 `MountedNoFSegment` 对象。
 - **Client/Store NoF 数据路径**：`TransferSubmitter::submit` 在 NoF replica 上调用 `submitNofOperation`，经 `NVMeoFInitiator::OpenSegment(transport_endpoint_)`、`NofWorkerPool`、`SubmitIO/PollCompletion` 完成 I/O；`CreateNofRuntime()` 通过 `MC_NOF_BACKEND`（当前支持 `spdk`、`none`）选择 initiator/allocator 组合。
 
-当前实现仍有一处不满足 `ub_nds` 需求：
+当前实现仍有一处不满足 UBDIO 需求：
 
 1. **1:1 挂载语义 vs. 多 client 共享**：主线 `MountNoFSegment` 以 `segment.id` 去重，并对相同 `te_endpoint`、不同 `segment.id` 的挂载返回 `SEGMENT_ALREADY_EXISTS`（`MasterService::MountNoFSegment` 将其视为幂等 OK）。`MountedRegion` 只记录一个 `client_id`；`UnmountNoFSegment(segment_id, client_id)` 要求匹配该 owner。因此无法表达“多个 client 共享同一物理 SSD、最后一个引用释放时才销毁 segment”。
 
@@ -39,12 +39,12 @@
 
 | 维度 | SPDK NoF 路线（#1940/#2084） | 本提案（Master 扩展 + UBDIO backend） |
 |---|---|---|
-| 适用硬件 | NVIDIA GPU/SPDK 路径 | 昇腾 910/950 芯片及未来 UB 互联 UB_SSD 场景（ub_nds 路径）/ 复用既有 SPDK 路线 |
+| 适用硬件 | NVIDIA GPU/SPDK 路径 | 昇腾 910/950 芯片及未来 UB 互联 UB_SSD 场景（UBDIO 路径）/ 复用既有 SPDK 路线 |
 | Segment 管理 | 主线统一 `SegmentPool`（NoF RegionDriver）+ 心跳 | 在同一 `SegmentPool` 上扩展 `client_refs` |
 | 多 client 挂载 | 当前单 owner，同 endpoint 返回已存在 | `client_refs` 引用计数，重复挂载仅增引用 |
 | 心跳探针 | 经 `NofRuntime` 当前 initiator 探测（默认 SPDK） | 同一路径，UBDIO 后端接入后由 `UbdioInitiator::ProbeSegment` 探测 |
 | 故障处理 | `PrepareUnmount` 事务 + `ClearInvalidHandlesLocked` | 复用同一链路，故障路径绕过 `client_refs` |
-| 集群级共存 | GPU 节点编译 `USE_NOF` | 昇腾 910/950 及未来 UB 互联 UB_SSD 场景中的 NPU 节点编译 `USE_NOF` + `USE_UB_NDS`，共享 master 与 segment pool |
+| 集群级共存 | GPU 节点编译 `USE_NOF` | 昇腾 910/950 及未来 UB 互联 UB_SSD 场景中的 NPU 节点编译 `USE_NOF` + `USE_UBDIO`，共享 master 与 segment pool |
 
 ## 3. 总体架构
 
@@ -75,7 +75,7 @@ Master 层管理 segment 的生命周期与心跳；Client 侧沿用主线 `NVMe
 | 宏 | 作用 |
 |---|---|
 | `USE_NOF` | 启用 Store/Master 的 NoF 框架（`NofRuntime`、`NVMeoFInitiator`、`SegmentPool` 的 NOF region、心跳） |
-| `USE_UB_NDS` | 编译 `ubdio` 与 UBDIO 传输/initiator 后端；Store 侧 UBDIO NoF 需 `USE_NOF=ON` + `USE_UB_NDS=ON`，Classic TE/TENT 的 `ub_nds` transport 仅需 `USE_UB_NDS`（见 Transport 提案） |
+| `USE_UBDIO` | 编译 `ubdio` 与 UBDIO 传输/initiator 后端；Store 侧 UBDIO NoF 需 `USE_NOF=ON` + `USE_UBDIO=ON`，Classic TE/TENT 的 UBDIO transport 仅需 `USE_UBDIO`（见 Transport 提案） |
 
 运行时通过 `MC_NOF_BACKEND` 选择 backend 组合：`spdk`（默认）、`none`、`ubdio`。
 
@@ -276,7 +276,7 @@ sequenceDiagram
 | 配置项 | 含义 | 默认值 |
 |---|---|---|
 | `USE_NOF`（编译期） | 启用 Store/Master NoF 框架 | `OFF` |
-| `USE_UB_NDS`（编译期） | 启用 `ubdio` 与 UBDIO 后端；Store UBDIO NoF 需同时开启 `USE_NOF` | `OFF` |
+| `USE_UBDIO`（编译期） | 启用 `ubdio` 与 UBDIO 后端；Store UBDIO NoF 需同时开启 `USE_NOF` | `OFF` |
 | `MC_NOF_BACKEND`（运行期） | NoF backend 选择：`spdk`（默认）、`none`、`ubdio` | `spdk` |
 | `nof_device_path`（setup 参数） | 客户端本地设备路径映射列表 | 空 |
 
