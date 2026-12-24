@@ -10,7 +10,6 @@
 - **代码模块**：`ubdio`，提供与传输框架无关的异步 I/O 能力；
 - **传输实现**：`ub_nds_transport`，从 `nvmeof_transport` 中独立出来，不与 GDS/CUDA 路径共用编译分支；
 - **覆盖范围**：Classic Transfer Engine（TE）路径与 TENT 路径。两者共享 `ubdio` 模块，但各自适配所在框架的传输契约，不引入统一的公共 transport 抽象基类；
-- **不在范围内**：既有 GDS 分支（`nvmeof_transport`）与 SPDK NoF 路线；SSD segment 的元数据、挂载与生命周期管理由独立的 Master 层提案负责。本 RFC 只描述传输方案，不做具体实现。
 
 本提案通过独立编译开关 `USE_UB_NDS` 启用，不依赖 `USE_NVMEOF`、CUDA 或 SPDK。
 

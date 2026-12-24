@@ -10,7 +10,6 @@ The naming and scope conventions are as follows:
 - **Code module**: `ubdio`, providing transport-framework-independent asynchronous I/O capability;
 - **Transport implementation**: `ub_nds_transport`, independent of `nvmeof_transport` and not sharing a compilation branch with the GDS/CUDA path;
 - **Coverage**: the Classic Transfer Engine (TE) path and the TENT path. Both share the `ubdio` module but adapt to their respective framework's transport contract; no common transport abstract base class is introduced;
-- **Out of scope**: the existing GDS branch (`nvmeof_transport`) and the SPDK NoF path; SSD segment metadata, mounting, and lifecycle management are covered by a separate Master-layer proposal. This RFC describes only the transport design, not a concrete implementation.
 
 This proposal is enabled by the independent compile switch `USE_UB_NDS` and does not depend on `USE_NVMEOF`, CUDA, or SPDK.
 
