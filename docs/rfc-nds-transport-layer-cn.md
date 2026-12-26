@@ -2,14 +2,14 @@
 
 ## 1. 引言
 
-本 RFC 提议为 Mooncake Transfer Engine 提供 UBDIO 传输能力，面向**昇腾 950 芯片**：昇腾 NPU 通过 UBDIO 用户态库，在 NPU HBM 与经 UB 互联直通访问的块设备之间直接发起 DMA，扩展 KV Cache 的远端 SSD 容量。
+本 RFC 提议为 Mooncake Transfer Engine 提供 UBDIO 传输能力，面向昇腾 950 芯片：昇腾 NPU 通过 UBDIO 用户态库，在 NPU HBM 与经 UB 互联直通访问的块设备之间直接发起 DMA，扩展 KV Cache 的远端 SSD 容量。
 
 命名与边界约定如下：
 
-- **组件与传输名称**：UBDIO（代码标识 `ubdio`）；
-- **代码模块**：`ubdio`，提供与传输框架无关的异步 I/O 能力；
-- **传输实现**：`ubdio_transport`，作为独立 transport 实现；
-- **覆盖范围**：Classic Transfer Engine（TE）路径与 TENT 路径。两者共享 `ubdio` 模块，但各自适配所在框架的传输契约，不引入统一的公共 transport 抽象基类。
+- 组件与传输名称：UBDIO（代码标识 `ubdio`）；
+- 代码模块：`ubdio`，提供与传输框架无关的异步 I/O 能力；
+- 传输实现：`ubdio_transport`，作为独立 transport 实现；
+- 覆盖范围：Classic Transfer Engine（TE）路径与 TENT 路径。两者共享 `ubdio` 模块，但各自适配所在框架的传输契约，不引入统一的公共 transport 抽象基类。
 
 本提案通过独立编译开关 `USE_UBDIO` 启用。
 
@@ -18,8 +18,6 @@
 ### 2.1 UBDIO 能力
 
 UBDIO 是昇腾平台（本提案面向 950 芯片）的 NPU 直通存储用户态库，将 NPU HBM 与经 UB 互联直通的存储设备之间的数据搬运下放到硬件 DMA，避免 host 内存中转。
-
-UBDIO 暴露的通道具有**线程独占、单块设备句柄绑定**语义；这一约束直接决定了 `ubdio` 的文件上下文、worker 与队列模型。
 
 ### 2.2 目标定位
 
@@ -123,8 +121,8 @@ Classic TE 新增独立 `UBDIOTransport`、`MultiTransport` 安装分支和 `ubd
 
 按提交顺序拆分为两个阶段：
 
-1. **Classic TE 的 UBDIO transport**：完成 `ubdio` 模块与独立的 `ubdio_transport`，补齐 `ubdio` 协议段描述、构建开关与测试；作为首个 PR 提交。
-2. **TENT 的 UBDIO transport**：注册 `TransportType::UBDIO`、加载与选路接入，按 TENT 的 `Transport` 契约实现子批次、all-or-nothing 提交、状态发布、内存注册与 `quiesce`，复用 `ubdio` 模块。待第 1 项合入后提交。
+1. Classic TE 的 UBDIO transport：完成 `ubdio` 模块与独立的 `ubdio_transport`，补齐 `ubdio` 协议段描述、构建开关与测试；作为首个 PR 提交。
+2. TENT 的 UBDIO transport：注册 `TransportType::UBDIO`、加载与选路接入，按 TENT 的 `Transport` 契约实现子批次、all-or-nothing 提交、状态发布、内存注册与 `quiesce`，复用 `ubdio` 模块。待第 1 项合入后提交。
 
 ## 7. 参考文献
 

@@ -2,7 +2,7 @@
 
 ## 1. 引言
 
-本 RFC 提出面向**昇腾 950 芯片**的 Master 层扩展：NPU 经 UBDIO 通过 UB 互联直通访问存储设备，多个 client 共享同一物理 SSD segment。本提案在统一的 `SegmentPool` 上新增 UB 互联直通存储 region（`RegionKind::UBDIO`），并沿用存储段心跳探测和事务化卸载机制。
+本 RFC 提出面向昇腾 950 芯片的 Master 层扩展：NPU 经 UBDIO 通过 UB 互联直通访问存储设备，多个 client 共享同一物理 SSD segment。本提案在统一的 `SegmentPool` 上新增 UB 互联直通存储 region（`RegionKind::UBDIO`），并沿用存储段心跳探测和事务化卸载机制。
 
 本 RFC 提议在统一框架上继续扩展：
 
@@ -186,8 +186,8 @@ Master 侧在 `SegmentPool`/`RegionCatalog` 中新增 UBDIO region 与 `client_r
 
 按 PR 粒度拆分，共 2 项：
 
-1. **Master 层扩展**：在 `SegmentPool`/`RegionCatalog` 中新增 UBDIO region，增加 `client_refs` 引用计数、按 `segment_id + client_id` 的引用式卸载，以及故障路径绕过引用的清理；沿用现有心跳逻辑与参数，并增加 `UbdioProbeFn`。
-2. **Client/Store 侧接入**：实现 `UbdioInitiator`（含 `ProbeSegment`）并接入 `TransferSubmitter::submitUbdioOperation`；补齐本地设备路径配置（`ubdio_device_path`，如需 `device_path` 字段同步更新线协议与绑定）；实现 `UbdioWorkerPool`；完善测试与部署文档。
+1. Master 层扩展：在 `SegmentPool`/`RegionCatalog` 中新增 UBDIO region，增加 `client_refs` 引用计数、按 `segment_id + client_id` 的引用式卸载，以及故障路径绕过引用的清理；沿用现有心跳逻辑与参数，并增加 `UbdioProbeFn`。
+2. Client/Store 侧接入：实现 `UbdioInitiator`（含 `ProbeSegment`）并接入 `TransferSubmitter::submitUbdioOperation`；补齐本地设备路径配置（`ubdio_device_path`，如需 `device_path` 字段同步更新线协议与绑定）；实现 `UbdioWorkerPool`；完善测试与部署文档。
 
 ## 7. 参考文献
 

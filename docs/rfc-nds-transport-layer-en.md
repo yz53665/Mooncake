@@ -2,14 +2,14 @@
 
 ## 1. Introduction
 
-This RFC proposes adding a UBDIO transport capability to the Mooncake Transfer Engine for **Ascend 950 chips**: Ascend NPUs use the UBDIO user-space library to initiate DMA directly between NPU HBM and block devices accessed directly over the UB interconnect, extending the remote SSD capacity of the KV Cache.
+This RFC proposes adding a UBDIO transport capability to the Mooncake Transfer Engine for Ascend 950 chips: Ascend NPUs use the UBDIO user-space library to initiate DMA directly between NPU HBM and block devices accessed directly over the UB interconnect, extending the remote SSD capacity of the KV Cache.
 
 The naming and scope conventions are as follows:
 
-- **Component and transport name**: UBDIO (code identifier `ubdio`);
-- **Code module**: `ubdio`, providing transport-framework-independent asynchronous I/O capability;
-- **Transport implementation**: `ubdio_transport`, an independent transport implementation;
-- **Coverage**: the Classic Transfer Engine (TE) path and the TENT path. Both share the `ubdio` module but adapt to their respective framework's transport contract; no common transport abstract base class is introduced.
+- Component and transport name: UBDIO (code identifier `ubdio`);
+- Code module: `ubdio`, providing transport-framework-independent asynchronous I/O capability;
+- Transport implementation: `ubdio_transport`, an independent transport implementation;
+- Coverage: the Classic Transfer Engine (TE) path and the TENT path. Both share the `ubdio` module but adapt to their respective framework's transport contract; no common transport abstract base class is introduced.
 
 This proposal is enabled by the independent compile switch `USE_UBDIO`.
 
@@ -18,8 +18,6 @@ This proposal is enabled by the independent compile switch `USE_UBDIO`.
 ### 2.1 UBDIO Capabilities
 
 UBDIO is the NPU direct-storage user-space library for the Ascend platform (this proposal targets 950 chips). It offloads data movement between NPU HBM and storage devices accessed directly over the UB interconnect to hardware DMA, avoiding host memory staging.
-
-UBDIO channels are **thread-exclusive and bound to a single block-device handle**; this constraint directly determines the file-context, worker, and queue model of `ubdio`.
 
 ### 2.2 Positioning
 
@@ -123,8 +121,8 @@ The existing structure is not broken: when `USE_UBDIO` is disabled, no new trans
 
 Split into two stages in submission order:
 
-1. **Classic TE UBDIO transport**: implement the `ubdio` module and the independent `ubdio_transport`, and complete the `ubdio` protocol segment descriptor, build switch, and tests; submitted as the first PR.
-2. **TENT UBDIO transport**: register `TransportType::UBDIO`, integrate loading and selection, and implement sub-batches, all-or-nothing submission, status publication, memory registration, and `quiesce` per TENT's `Transport` contract, reusing the `ubdio` module. Submitted after the first item is merged.
+1. Classic TE UBDIO transport: implement the `ubdio` module and the independent `ubdio_transport`, and complete the `ubdio` protocol segment descriptor, build switch, and tests; submitted as the first PR.
+2. TENT UBDIO transport: register `TransportType::UBDIO`, integrate loading and selection, and implement sub-batches, all-or-nothing submission, status publication, memory registration, and `quiesce` per TENT's `Transport` contract, reusing the `ubdio` module. Submitted after the first item is merged.
 
 ## 7. References
 
