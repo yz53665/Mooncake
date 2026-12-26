@@ -83,13 +83,15 @@ sequenceDiagram
 
     App->>T: submitTransfer / submitTransferTask
     T->>U: Append batch descriptor items, resolve segment and local path
-    T->>U: Acquire/create file handle
+    T->>U: ubdio_file_register to acquire/create the file handle
     T->>W: Enqueue descriptor by block-device handle
     T-->>App: Status::OK
-    W->>U: Submit undispatched items via thread-exclusive channel
-    U->>U: ubdio_async_submit, reclaim completions and retry if needed
+    W->>U: ubdio_async_batch_setup to create/reuse a thread-exclusive batch channel
+    W->>U: ubdio_async_available to check whether the queue is writable
+    W->>U: ubdio_async_submit to submit undispatched items (reclaim completions and retry if needed)
+    W->>U: ubdio_async_wait to block until I/O read/write completes
     U-->>W: Completion event
-    W->>U: ubdio_async_poll to fill task status
+    W->>U: ubdio_async_poll to obtain the latest completed I/O and fill in task status
     App->>T: getTransferStatus
     T->>U: Read task status
     T-->>App: WAITING / COMPLETED / FAILED

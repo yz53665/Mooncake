@@ -83,13 +83,15 @@ sequenceDiagram
 
     App->>T: submitTransfer / submitTransferTask
     T->>U: 追加批描述符 item，解析段与本地路径
-    T->>U: 获取/创建文件句柄
+    T->>U: ubdio_file_register 获取/创建文件句柄
     T->>W: 按块设备句柄将描述符入队
     T-->>App: Status::OK
-    W->>U: 以线程独占 channel 提交未下发的 item
-    U->>U: ubdio_async_submit（必要时回收完成项后重试）
+    W->>U: ubdio_async_batch_setup 创建/复用线程独占批处理通道
+    W->>U: ubdio_async_available 判断队列可写
+    W->>U: ubdio_async_submit 提交未下发的 item（必要时回收完成项后重试）
+    W->>U: ubdio_async_wait 阻塞等待 IO 读写完成
     U-->>W: 完成事件
-    W->>U: ubdio_async_poll 回填任务状态
+    W->>U: ubdio_async_poll 获取最新完成 IO 并回填任务状态
     App->>T: getTransferStatus
     T->>U: 读取任务状态
     T-->>App: WAITING / COMPLETED / FAILED
