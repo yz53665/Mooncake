@@ -1,23 +1,23 @@
-# RFC: 引入 UBDIO Transport 以支持昇腾 950 的 NPU 直连 NVMe-oF 存储
+# RFC: 引入 UBDIO Transport 以支持昇腾 950 通过 UB 互联直通存储
 
 ## 1. 引言
 
-本 RFC 提议为 Mooncake Transfer Engine 提供 UBDIO 传输能力，面向**昇腾 950 芯片**：昇腾 NPU 通过 UBDIO 用户态库，在 NPU HBM 与经 UB 互联访问的 NVMe-oF 块设备之间直接发起 DMA，扩展 KV Cache 的远端 SSD 容量。
+本 RFC 提议为 Mooncake Transfer Engine 提供 UBDIO 传输能力，面向**昇腾 950 芯片**：昇腾 NPU 通过 UBDIO 用户态库，在 NPU HBM 与经 UB 互联直通访问的块设备之间直接发起 DMA，扩展 KV Cache 的远端 SSD 容量。
 
 命名与边界约定如下：
 
 - **组件与传输名称**：UBDIO（代码标识 `ubdio`）；
 - **代码模块**：`ubdio`，提供与传输框架无关的异步 I/O 能力；
-- **传输实现**：`ubdio_transport`，从 `nvmeof_transport` 中独立出来，不与 GDS/CUDA 路径共用编译分支；
+- **传输实现**：`ubdio_transport`，作为独立 transport 实现，不与 GDS/CUDA 路径共用编译分支；
 - **覆盖范围**：Classic Transfer Engine（TE）路径与 TENT 路径。两者共享 `ubdio` 模块，但各自适配所在框架的传输契约，不引入统一的公共 transport 抽象基类；
 
-本提案通过独立编译开关 `USE_UBDIO` 启用，不依赖 `USE_NVMEOF`、CUDA 或 SPDK。
+本提案通过独立编译开关 `USE_UBDIO` 启用，不依赖 GDS、CUDA 或其他存储后端。
 
 ## 2. 背景与动机
 
 ### 2.1 UBDIO 能力
 
-UBDIO 是昇腾平台（本提案面向 950 芯片）的 NPU 直连存储用户态库，与 NVIDIA GDS 角色对等：将 NPU HBM 与 NVMe 设备之间的数据搬运下放到硬件 DMA，避免 host 内存中转。
+UBDIO 是昇腾平台（本提案面向 950 芯片）的 NPU 直通存储用户态库，与 NVIDIA GDS 角色对等：将 NPU HBM 与经 UB 互联直通的存储设备之间的数据搬运下放到硬件 DMA，避免 host 内存中转。
 
 UBDIO 块设备接口能力域如下：
 
@@ -33,24 +33,26 @@ UBDIO 暴露的通道具有**线程独占、单块设备句柄绑定**语义；�
 
 ### 2.2 现有路径与问题
 
-- **Classic TE**：主线 `nvmeof_transport` 仅提供基于 cuFile 的 GDS 分支，依赖 `USE_NVMEOF` 与 CUDA；仓库中不存在独立的昇腾直连存储 transport。
-- **TENT**：主线已具备动态选路（`TransportSelector`）、存储段（`SegmentType::File`，GDS/io_uring）以及面向内存段（`SegmentType::Memory`）的原生 UB/URMA transport，但缺少面向 NVMe-oF 块设备的 NPU 直连存储后端。
-- **UBDIO 分支的耦合问题**：若将块设备直连存储作为 `nvmeof_transport` 的条件分支实现，会与 NVMe-oF/GDS 协议及编译宏耦合，且无法自然覆盖 TENT；批量 I/O 接口模型也无法体现通道化异步模型的线程与生命周期约束。
+- **Classic TE**：主线仅有基于 cuFile 的 GDS 分支，依赖 CUDA；仓库中不存在独立的昇腾 UB 互联直通存储 transport。
+- **TENT**：主线已具备动态选路（`TransportSelector`）、存储段（`SegmentType::File`，GDS/io_uring）以及面向内存段（`SegmentType::Memory`）的原生 UB/URMA transport，但缺少面向经 UB 互联直通访问的块设备的 NPU 直通存储后端。
+- **UBDIO 分支的耦合问题**：若将块设备直通存储作为 GDS 路径的条件分支实现，会与 GDS/CUDA 路径及编译宏耦合，且无法自然覆盖 TENT；批量 I/O 接口模型也无法体现通道化异步模型的线程与生命周期约束。
 
-因此需要将块设备直连存储能力抽取为独立的 `ubdio` 模块与 `ubdio_transport`，并分别在 Classic TE 与 TENT 中接入。
+因此需要将块设备直通存储能力抽取为独立的 `ubdio` 模块与 `ubdio_transport`，并分别在 Classic TE 与 TENT 中接入。
 
-### 2.3 与其他路线的关系
+### 2.3 相似路线对比
 
 | 路径 | 硬件与层次 | 底层能力 | 数据路径 | 启用方式 |
 |---|---|---|---|---|
-| GDS 分支 | NVIDIA GPU，Classic TE | cuFile / GDS | GPU/CPU ↔ 文件 | `USE_NVMEOF` |
-| SPDK NoF | NVIDIA/SPDK，Store 层 | SPDK 用户态驱动 | DRAM ↔ NoF SSD | `USE_NOF` |
+| GDS 分支 | NVIDIA GPU，Classic TE | cuFile / GDS | GPU/CPU ↔ 文件 | 既有 GDS 构建配置 |
+| SPDK SSD 存储方案 | 主机侧 Store 层 | SPDK 用户态驱动 | DRAM ↔ SSD | SPDK 存储后端 |
 | TENT UB | 主机/设备网络，TENT 内存段 | URMA/UB | 内存 ↔ 内存 | `USE_UB` |
-| **本提案 UBDIO** | **昇腾 950 芯片，Classic TE 与 TENT** | **UBDIO** | **NPU HBM / Host DDR ↔（经 UB 互联）NVMe-oF 块设备** | **`USE_UBDIO`** |
+| **本提案 UBDIO** | **昇腾 950 芯片，Classic TE 与 TENT** | **UBDIO** | **NPU HBM / Host DDR ↔（经 UB 互联）直通存储设备** | **`USE_UBDIO`** |
+
+与 SPDK 方案相比，UBDIO 的数据路径由 NPU HBM 经 UB 互联直接访问存储设备，不依赖 host 侧 DRAM 中转和 SPDK 用户态驱动；两者可作为 SSD 存储方案对比。
 
 UBDIO 与 TENT 的 `UB` transport 面向不同场景：前者是存储段（TENT `SegmentType::File`，本提案为块设备路径）transport，后者是内存段（`SegmentType::Memory`）网络 transport，二者在 TransportType、配置与选路上相互独立。
 
-这里 TENT 的“文件段”指 `SegmentType::File` / `FileSegmentDesc` 这一存储段模型，按路径和偏移寻址文件或块设备，并不要求底层存在文件系统；本提案 UBDIO 传入的是块设备路径（如 `/dev/nvmeXnY`）。TENT 只有 Memory 与 File 两类段类型，File 段按“路径 + 偏移”描述存储介质（普通文件或块设备），因此 UBDIO 作为块设备存储 transport 复用 `SegmentType::File` / `FileSegmentDesc`。
+这里 TENT 的“文件段”指 `SegmentType::File` / `FileSegmentDesc` 这一存储段模型，按路径和偏移寻址文件或块设备，并不要求底层存在文件系统；本提案 UBDIO 传入的是块设备路径（如块设备节点）。TENT 只有 Memory 与 File 两类段类型，File 段按“路径 + 偏移”描述存储介质（普通文件或块设备），因此 UBDIO 作为块设备存储 transport 复用 `SegmentType::File` / `FileSegmentDesc`。
 
 ## 3. 总体方案
 
@@ -73,12 +75,12 @@ graph TB
     T1 --> Core
     T2 --> Core
     Core --> HBM[(NPU HBM / Host DDR)]
-    Core --> DEV[(本地 NVMe 块设备 / NVMe-oF 远端设备)]
+    Core --> DEV[(经 UB 互联直通的存储设备)]
 ```
 
 - UBDIO 提供与传输框架无关的块设备异步 I/O 能力，不定义统一的 transport 抽象；
 - Classic TE 与 TENT 各自实现自己的 `Transport` 接口，并将请求语义映射到 `ubdio`；
-- `nvmeof_transport` 保留 GDS 能力，块设备直连存储能力由独立的 `ubdio_transport` 承载。
+- GDS 能力保留在既有路径；块设备直通存储能力由独立的 `ubdio_transport` 承载，与 GDS 路径隔离。
 
 ### 3.2 代码边界与命名
 
@@ -139,14 +141,14 @@ UBDIO 作为两者的公共代码模块（独立目录/命名空间 `ubdio`）�
 ### 5.1 接入方式
 
 - `UBDIOTransport` 作为独立 transport 实现 Classic TE 的 `Transport` 接口（`allocateBatchID`/`freeBatchID`/`submitTransfer`/`submitTransferTask`/`getTransferStatus`/`registerLocalMemory`/`unregisterLocalMemory` 等），`getName()` 返回 `ubdio`；
-- `MultiTransport::installTransport()` 提供 UBDIO 分支，由 `TransferEngine` 在编译启用 `USE_UBDIO` 时安装；不依赖 `USE_NVMEOF`/`USE_CUDA`；
+- `MultiTransport::installTransport()` 提供 UBDIO 分支，由 `TransferEngine` 在编译启用 `USE_UBDIO` 时安装；不依赖 GDS 或 CUDA；
 - `USE_UBDIO` 编译 `ubdio_transport` 与 `ubdio` 源文件，链接 AscendCL 与 UBDIO 用户态库；为无硬件环境提供测试用 stub，stub 仅用于构建与单元测试，不进入生产路径。
 
 ### 5.2 段描述与本地路径
 
-- 以独立协议名 `ubdio` 发布段描述，与既有 `nvmeof` 协议隔离；
-- `TransferMetadata::SegmentDesc` 按协议使用不同缓冲字段（内存协议使用 `buffers`，`nvmeof` 协议使用 `nvmeof_buffers`），`transfer_metadata.cpp` 按 `protocol` 分支编解码；`NVMeoFBufferDesc` 包含 `file_path`、`length`、`local_path_map`。`ubdio` 协议在 `SegmentDesc` 中使用 `ubdio_buffers` 承载块设备缓冲描述（`file_path`、`length`、`local_path_map`），`encodeSegmentDesc`/`decodeSegmentDesc`、dump、协议比较与相关测试覆盖该协议分支。
-- 段描述沿用现有 `nvmeof` 文件缓冲语义：逻辑 `file_path`、`length`、`local_path_map`；每个 client 根据 `local_path_map[local_server_name]` 解析本地块设备路径；
+- 以独立协议名 `ubdio` 发布段描述，使用独立的缓冲字段；
+- `TransferMetadata::SegmentDesc` 按协议使用不同缓冲字段（内存协议使用 `buffers`，`ubdio` 协议使用 `ubdio_buffers` 承载块设备缓冲描述），`transfer_metadata.cpp` 按 `protocol` 分支编解码；`ubdio_buffers` 包含 `file_path`、`length`、`local_path_map`，`encodeSegmentDesc`/`decodeSegmentDesc`、dump、协议比较与相关测试覆盖该协议分支；
+- 段描述沿用文件缓冲语义：逻辑 `file_path`、`length`、`local_path_map`；每个 client 根据 `local_path_map[local_server_name]` 解析本地块设备路径；
 - `ubdio_transport` 按 `(segment_id, buffer_id)` 缓存 `ubdio` 文件句柄，首次使用时打开本地路径并注册 UBDIO 句柄。
 
 ### 5.3 提交流程与语义
@@ -270,7 +272,7 @@ UBDIO 相比 DDR 的性能优势主要来自更高的带宽利用率；两者命
 ## 9. 参考文献
 
 - Mooncake Project Overall Roadmap: https://github.com/kvcache-ai/Mooncake/issues/1883
-- [#3713 原合并 RFC（NPU 直连 NVMe-oF 存储与 Master SSD segment 管理，已关闭）](https://github.com/kvcache-ai/Mooncake/issues/3713)
+- [#3713 原合并 RFC（NPU 直通存储与 Master SSD segment 管理，已关闭）](https://github.com/kvcache-ai/Mooncake/issues/3713)
 - [#3282 TENT native UB foundation and URMA resource management](https://github.com/kvcache-ai/Mooncake/pull/3282)
 - [#3796 TENT native UB endpoint bootstrap and READ/WRITE data path](https://github.com/kvcache-ai/Mooncake/pull/3796)
 - TENT overview: https://github.com/kvcache-ai/Mooncake/blob/main/docs/source/design/tent/overview.md
