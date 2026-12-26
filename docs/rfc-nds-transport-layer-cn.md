@@ -1,8 +1,8 @@
-# RFC: 引入 UBDIO Transport 以支持昇腾 910/950 及未来 UB 互联 UB_SSD 的 NPU 直连 NVMe-oF 存储
+# RFC: 引入 UBDIO Transport 以支持昇腾 950 的 NPU 直连 NVMe-oF 存储
 
 ## 1. 引言
 
-本 RFC 提议为 Mooncake Transfer Engine 提供 UBDIO 传输能力，面向**昇腾 910/950 芯片以及未来 UB 互联的 UB_SSD 场景**：昇腾 NPU 通过 UBDIO 用户态库，在 NPU HBM 与经 UB 互联访问的 NVMe-oF 块设备之间直接发起 DMA，扩展 KV Cache 的远端 SSD 容量。
+本 RFC 提议为 Mooncake Transfer Engine 提供 UBDIO 传输能力，面向**昇腾 950 芯片**：昇腾 NPU 通过 UBDIO 用户态库，在 NPU HBM 与经 UB 互联访问的 NVMe-oF 块设备之间直接发起 DMA，扩展 KV Cache 的远端 SSD 容量。
 
 命名与边界约定如下：
 
@@ -17,14 +17,16 @@
 
 ### 2.1 UBDIO 能力
 
-UBDIO 是昇腾平台（本提案面向 910/950 芯片及未来 UB 互联 UB_SSD 场景）的 NPU 直连存储用户态库，与 NVIDIA GDS 角色对等：将 NPU HBM 与 NVMe 设备之间的数据搬运下放到硬件 DMA，避免 host 内存中转。
+UBDIO 是昇腾平台（本提案面向 950 芯片）的 NPU 直连存储用户态库，与 NVIDIA GDS 角色对等：将 NPU HBM 与 NVMe 设备之间的数据搬运下放到硬件 DMA，避免 host 内存中转。
 
 UBDIO 块设备接口能力域如下：
 
-- **进程级生命周期**：`ubdio_init` / `ubdio_deinit`，设备上下文由缓冲属性识别，不再在每次 I/O 调用中传入 device ID；
-- **内存注册**：`ubdio_buf_register` / `ubdio_buf_deregister`，支持 NPU HBM 与 Host DDR；
-- **文件/块设备注册**：`ubdio_file_register` / `ubdio_file_deregister`，以 fd 构造 UBDIO 文件句柄；
-- **异步通道 I/O**：`ubdio_aio_channel_create` / `ubdio_aio_submit` / `ubdio_aio_poll` / `ubdio_aio_wait` / `ubdio_aio_drain` / `ubdio_aio_channel_destroy`；
+- **进程级生命周期**：`UBDIO_DriverOpen` / `UBDIO_DriverClose`；`UBDIO_DriverOpen` 不再接收 device ID 参数，设备上下文由缓冲属性识别；
+- **内存注册**：`UBDIO_BufRegister` / `UBDIO_BufDeregister`，支持 NPU HBM 与 Host DDR；
+- **文件/块设备注册**：`UBDIO_FileRegister` / `UBDIO_FileDeregister`，以 fd 构造 UBDIO 文件句柄；
+- **同步读写**：`UBDIO_Read` / `UBDIO_Write`，提供单请求同步读写能力，transport 主数据路径以批量异步接口为主；
+- **批量通道与提交**：`UBDIO_BatchIOSetup` / `UBDIO_BatchIOSubmit` / `UBDIO_BatchIODestroy`；
+- **完成查询与排空**：`UBDIO_BatchIOGetStatus` / `UBDIO_BatchIOPoll` / `UBDIO_BatchIOAvailable` / `UBDIO_BatchIODrain`，分别用于等待/获取完成状态、轮询完成事件、查询可回收完成项以及取消/排空在途请求；
 - **批量请求模型**：请求由块设备句柄、opcode、多个 `{buf, device_offset, length}` item 及 `user_data` 组成，完成事件通过 `user_data` 回传结果与错误码。
 
 UBDIO 暴露的通道具有**线程独占、单块设备句柄绑定**语义；这一约束直接决定了 `ubdio` 的文件上下文、worker 与队列模型。
@@ -44,7 +46,7 @@ UBDIO 暴露的通道具有**线程独占、单块设备句柄绑定**语义；�
 | GDS 分支 | NVIDIA GPU，Classic TE | cuFile / GDS | GPU/CPU ↔ 文件 | `USE_NVMEOF` |
 | SPDK NoF | NVIDIA/SPDK，Store 层 | SPDK 用户态驱动 | DRAM ↔ NoF SSD | `USE_NOF` |
 | TENT UB | 主机/设备网络，TENT 内存段 | URMA/UB | 内存 ↔ 内存 | `USE_UB` |
-| **本提案 UBDIO** | **昇腾 910/950 芯片及未来 UB 互联 UB_SSD，Classic TE 与 TENT** | **UBDIO** | **NPU HBM / Host DDR ↔（经 UB 互联）NVMe-oF 块设备** | **`USE_UBDIO`** |
+| **本提案 UBDIO** | **昇腾 950 芯片，Classic TE 与 TENT** | **UBDIO** | **NPU HBM / Host DDR ↔（经 UB 互联）NVMe-oF 块设备** | **`USE_UBDIO`** |
 
 UBDIO 与 TENT 的 `UB` transport 面向不同场景：前者是存储段（TENT `SegmentType::File`，本提案为块设备路径）transport，后者是内存段（`SegmentType::Memory`）网络 transport，二者在 TransportType、配置与选路上相互独立。
 
@@ -97,20 +99,21 @@ UBDIO 作为两者的公共代码模块（独立目录/命名空间 `ubdio`）�
 
 | 能力域 | UBDIO API | 职责 |
 |---|---|---|
-| 生命周期 | `ubdio_init` / `ubdio_deinit` | 进程级引用计数管理；首次使用时初始化，所有通道销毁后反初始化；管理 ACL 设备上下文 |
-| 内存注册 | `ubdio_buf_register` / `ubdio_buf_deregister` | 维护本地缓冲注册状态与引用计数，供多引擎/多 transport 共享 |
-| 文件注册 | `ubdio_file_register` / `ubdio_file_deregister` | 打开本地块设备 fd，缓存并管理 UBDIO 文件句柄 |
-| 异步通道 | `ubdio_aio_channel_create` / `ubdio_aio_channel_destroy` | 为每个 worker 线程懒创建通道，保证通道只归属创建线程且只服务单块设备句柄 |
-| 批量提交 | `ubdio_aio_submit` | 将批描述符转换为 UBDIO 批量请求，处理 `-EAGAIN` 背压 |
-| 完成回收 | `ubdio_aio_poll` / `ubdio_aio_wait` / `ubdio_aio_drain` | 回收完成事件并回填至任务状态；退出前排空通道 |
+| 生命周期 | `UBDIO_DriverOpen` / `UBDIO_DriverClose` | 进程级引用计数管理；首次使用时初始化，所有通道销毁后反初始化；管理 ACL 设备上下文；`UBDIO_DriverOpen` 不接收 device ID 参数 |
+| 内存注册 | `UBDIO_BufRegister` / `UBDIO_BufDeregister` | 维护本地缓冲注册状态与引用计数，供多引擎/多 transport 共享 |
+| 文件注册 | `UBDIO_FileRegister` / `UBDIO_FileDeregister` | 打开本地块设备 fd，缓存并管理 UBDIO 文件句柄 |
+| 同步读写 | `UBDIO_Read` / `UBDIO_Write` | 单请求同步读写；transport 主数据路径采用批量异步接口 |
+| 批量通道 | `UBDIO_BatchIOSetup` / `UBDIO_BatchIODestroy` | 为每个 worker 线程懒创建批处理通道，保证通道只归属创建线程且只服务单块设备句柄 |
+| 批量提交 | `UBDIO_BatchIOSubmit` | 将批描述符转换为 UBDIO 批量请求，处理 `-EAGAIN` 背压 |
+| 完成回收 | `UBDIO_BatchIOGetStatus` / `UBDIO_BatchIOPoll` / `UBDIO_BatchIOAvailable` / `UBDIO_BatchIODrain` | `GetStatus` 等待/获取完成状态，`Poll` 回收完成事件并回填至任务状态，`Available` 查询可回收完成项，`Drain` 取消/排空在途请求；退出前排空通道 |
 
 ### 4.2 执行模型
 
 **初始化与设备上下文**
 
 - UBDIO 初始化是进程级行为；`ubdio` 对初始化和缓冲注册采用引用计数，支持同一进程内多个传输实例并存；
-- 未显式配置设备时，通过 ACL 获取当前设备；worker 线程在使用 UBDIO 前需绑定相同的设备上下文；
-- 所有 channel 必须先 `drain` 并销毁，再执行 `ubdio_deinit` 和缓冲注销。
+- `UBDIO_DriverOpen` 不接收 device ID 参数，设备上下文由缓冲属性识别；未显式配置设备时通过 ACL 获取当前设备，worker 线程在使用 UBDIO 前需绑定相同的设备上下文；
+- 所有批量通道必须先调用 `UBDIO_BatchIODrain` 排空，再调用 `UBDIO_BatchIODestroy` 销毁，最后执行 `UBDIO_DriverClose` 和缓冲注销。
 
 **文件与目标**
 
@@ -129,7 +132,7 @@ UBDIO 作为两者的公共代码模块（独立目录/命名空间 `ubdio`）�
 - 通道创建失败、提交硬错误时，将受影响区间的任务标记为失败，不阻塞其他描述符；
 - 批次释放前要求其所有请求已进入终态，避免完成事件回填到已释放的描述符；
 - worker 线程在返回前负责排空并销毁其线程独占通道；
-- 关闭顺序统一为：停止 worker 并排空 channel → 注销文件/缓冲 → `ubdio_deinit`。
+- 关闭顺序统一为：停止 worker 并排空批量通道 → 注销文件/缓冲 → `UBDIO_DriverClose`。
 
 ## 5. Classic TE：UBDIO transport
 
@@ -161,9 +164,9 @@ sequenceDiagram
     T->>W: 按块设备句柄将描述符入队
     T-->>App: Status::OK
     W->>U: 以线程独占 channel 提交未下发的 item
-    U->>U: ubdio_aio_submit（必要时回收完成项后重试）
+    U->>U: UBDIO_BatchIOSubmit（必要时回收完成项后重试）
     U-->>W: 完成事件
-    W->>U: ubdio_aio_poll 回填任务状态
+    W->>U: UBDIO_BatchIOPoll 回填任务状态
     App->>T: getTransferStatus
     T->>U: 读取任务状态
     T-->>App: WAITING / COMPLETED / FAILED
@@ -199,18 +202,18 @@ TENT 由运行时统一负责请求合并、选路、分片、失败切换与指
 - **allocateSubBatch / freeSubBatch**：SubBatch 在分配时预留 `max_size` 个任务槽位，提交阶段只追加任务并保持任务地址稳定；`size()` 返回已追加任务数；释放前保证所有任务终态。
 - **submitTransferTasks（all-or-nothing）**：提交前完成全部校验（容量、段类型、文件路径、对齐、内存注册状态、目标句柄可用性），校验失败时不追加任务、不产生任何 I/O；校验通过后按请求顺序追加任务并调度。该约束保证 TENT 在失败时可以安全切换其他后端而不产生重复执行。
 - **getTransferStatus**：只读、可重复轮询；先写入 `transferred_bytes`，再发布 `TransferStatusEnum::COMPLETED`；终态稳定不回退。
-- **addMemoryBuffer / removeMemoryBuffer**：对可被 UBDIO 访问的本地缓冲（NPU HBM、Host DDR）调用 `ubdio_buf_register`/`ubdio_buf_deregister`，并将 `UBDIO` 登记到该缓冲的可用 transport；其他位置不声明能力。
+- **addMemoryBuffer / removeMemoryBuffer**：对可被 UBDIO 访问的本地缓冲（NPU HBM、Host DDR）调用 `UBDIO_BufRegister`/`UBDIO_BufDeregister`，并将 `UBDIO` 登记到该缓冲的可用 transport；其他位置不声明能力。
 - **状态发布**：由 `ubdio` 回填的完成状态映射为 TENT `TransferStatusEnum`，将完成事件转换为任务终态，供 TENT 的轮询与失败切换使用。
 
 ## 7. 实测数据
 
-以下实测数据在 **950DT + UB_SSD** 环境下测试，负载为 **GLM5.3 w4a4c8**；DDR 基线使用 `Ascend_Direct_Transport`，UB_SSD 为本提案的 UBDIO 块设备路径。
+以下实测数据在 **950DT** 环境下测试，负载为 **GLM5.3 w4a4c8**；DDR 基线使用 `Ascend_Direct_Transport`，UBDIO 为本提案的块设备路径。
 
 ### 7.1 整网端到端性能
 
-同容量场景下，UB_SSD 的 TTFT 均值相比 DDR 降低 44.42%，吞吐（TPS 含 cached）提升 31.53%；相比 DDR+SSD 降低 61.25%，吞吐（TPS 含 cached）提升 67.05%。
+同容量场景下，UBDIO 的 TTFT 均值相比 DDR 降低 44.42%，吞吐（TPS 含 cached）提升 31.53%；相比 DDR+SSD 降低 61.25%，吞吐（TPS 含 cached）提升 67.05%。
 
-| 指标 | DDR | DDR+SSD | UB_SSD |
+| 指标 | DDR | DDR+SSD | UBDIO |
 |---|---:|---:|---:|
 | TTFT 均值 (s) | 12.60 | 18.07 | 7.00 |
 | 命中率 (%) | 98.96 | 98.95 | 98.96 |
@@ -218,7 +221,7 @@ TENT 由运行时统一负责请求合并、选路、分片、失败切换与指
 | TPS（含 cached） | 206,838 | 162,857 | 272,054 |
 | TPS（不含 cached） | 1,655 | 1,308 | 2,179 |
 
-| 对比项 | UB_SSD vs DDR+SSD | UB_SSD vs DDR |
+| 对比项 | UBDIO vs DDR+SSD | UBDIO vs DDR |
 |---|---:|---:|
 | TTFT 降幅 | 61.25% | 44.42% |
 | 命中率差值 (pp) | 0.00 | -0.00 |
@@ -226,11 +229,11 @@ TENT 由运行时统一负责请求合并、选路、分片、失败切换与指
 | TPS（不含 cached）提升 | 66.54% | 31.67% |
 | QPS 提升 | 66.13% | 31.50% |
 
-UB_SSD 相比 DDR 的性能优势主要来自更高的带宽利用率；两者命中率基本持平。
+UBDIO 相比 DDR 的性能优势主要来自更高的带宽利用率；两者命中率基本持平。
 
 ### 7.2 Mooncake benchmark 传输性能
 
-按 GLM5.3 w4a4c8 模型负载构造请求（以 83968B/slice 等效），使用 Mooncake benchmark 对比 DDR（`Ascend_Direct_Transport`）与 UB_SSD（`ubdio` 块设备路径）的 put/get 性能：
+按 GLM5.3 w4a4c8 模型负载构造请求（以 83968B/slice 等效），使用 Mooncake benchmark 对比 DDR（`Ascend_Direct_Transport`）与 UBDIO 块设备路径的 put/get 性能：
 
 | 传输 | 模式 | key 数量 | 总 slice 数量 | total submit (ms) | total completion (ms) | 读写带宽 (GB/s) |
 |---|---|---:|---:|---:|---:|---:|
@@ -244,18 +247,18 @@ UB_SSD 相比 DDR 的性能优势主要来自更高的带宽利用率；两者�
 | DDR | get | 100 | 12,000 | 2.00 | 65.40 | 14.35 |
 | DDR | get | 1,000 | 120,000 | 24.00 | 696.40 | 13.48 |
 | DDR | get | 2,737 | 328,440 | 71.50 | 1,677.00 | 15.32 |
-| UB_SSD | put | 1 | 120 | 0.97 | 94.54 | 0.10 |
-| UB_SSD | put | 50 | 6,000 | 2.89 | 102.46 | 4.58 |
-| UB_SSD | put | 100 | 12,000 | 6.26 | 139.94 | 6.71 |
-| UB_SSD | put | 1,000 | 120,000 | 38.88 | 370.60 | 25.32 |
-| UB_SSD | put | 2,737 | 328,440 | 106.78 | 756.41 | 33.96 |
-| UB_SSD | get | 1 | 120 | 0.06 | 3.84 | 2.44 |
-| UB_SSD | get | 50 | 6,000 | 1.45 | 15.66 | 29.97 |
-| UB_SSD | get | 100 | 12,000 | 3.04 | 28.22 | 33.25 |
-| UB_SSD | get | 1,000 | 120,000 | 32.60 | 259.41 | 36.18 |
-| UB_SSD | get | 2,737 | 328,440 | 89.44 | 668.55 | 38.42 |
+| UBDIO | put | 1 | 120 | 0.97 | 94.54 | 0.10 |
+| UBDIO | put | 50 | 6,000 | 2.89 | 102.46 | 4.58 |
+| UBDIO | put | 100 | 12,000 | 6.26 | 139.94 | 6.71 |
+| UBDIO | put | 1,000 | 120,000 | 38.88 | 370.60 | 25.32 |
+| UBDIO | put | 2,737 | 328,440 | 106.78 | 756.41 | 33.96 |
+| UBDIO | get | 1 | 120 | 0.06 | 3.84 | 2.44 |
+| UBDIO | get | 50 | 6,000 | 1.45 | 15.66 | 29.97 |
+| UBDIO | get | 100 | 12,000 | 3.04 | 28.22 | 33.25 |
+| UBDIO | get | 1,000 | 120,000 | 32.60 | 259.41 | 36.18 |
+| UBDIO | get | 2,737 | 328,440 | 89.44 | 668.55 | 38.42 |
 
-小批量（key 数量少）时 UB_SSD 的单次提交/完成开销更明显；随批量增大，UB_SSD 的稳态带宽和完成时间占优，在 2,737 key 时 put/get 带宽分别达到 33.96 GB/s 与 38.42 GB/s。UB_SSD 相比 DDR 更优主要来自更高的带宽利用率。
+小批量（key 数量少）时 UBDIO 的单次提交/完成开销更明显；随批量增大，UBDIO 的稳态带宽和完成时间占优，在 2,737 key 时 put/get 带宽分别达到 33.96 GB/s 与 38.42 GB/s。UBDIO 相比 DDR 更优主要来自更高的带宽利用率。
 
 ## 8. 后续工作
 

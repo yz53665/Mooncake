@@ -1,0 +1,1237 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TENT 路径图解 · 请求生命周期与新后端接入</title>
+<style>
+  :root{
+    --bg:#070b14;
+    --bg-soft:#0b1220;
+    --panel:rgba(15,23,42,.72);
+    --panel-solid:#0f172a;
+    --line:#1e293b;
+    --line-bright:#334155;
+    --text:#e2e8f0;
+    --muted:#94a3b8;
+    --dim:#64748b;
+    --cyan:#22d3ee;
+    --blue:#60a5fa;
+    --violet:#a78bfa;
+    --green:#34d399;
+    --amber:#fbbf24;
+    --red:#f87171;
+    --radius:16px;
+    --mono:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0;background:var(--bg);color:var(--text);font-family:var(--sans);
+    line-height:1.7;-webkit-font-smoothing:antialiased;
+    background-image:
+      radial-gradient(900px 500px at 12% -8%,rgba(34,211,238,.10),transparent 60%),
+      radial-gradient(800px 500px at 92% 4%,rgba(167,139,250,.10),transparent 60%);
+    background-attachment:fixed;
+  }
+  a{color:var(--cyan);text-decoration:none}
+  a:hover{text-decoration:underline}
+  .wrap{max-width:1240px;margin:0 auto;padding:0 24px}
+
+  /* ---------- nav ---------- */
+  .nav{
+    position:sticky;top:0;z-index:50;backdrop-filter:blur(14px);
+    background:rgba(7,11,20,.76);border-bottom:1px solid var(--line);
+  }
+  .nav-inner{max-width:1240px;margin:0 auto;padding:12px 24px;display:flex;align-items:center;gap:18px;flex-wrap:wrap}
+  .brand{display:flex;align-items:center;gap:10px;font-weight:700;letter-spacing:.4px}
+  .brand-dot{width:10px;height:10px;border-radius:50%;background:var(--cyan);box-shadow:0 0 14px var(--cyan);animation:breathe 2.4s ease-in-out infinite}
+  .brand small{font-weight:500;color:var(--muted);letter-spacing:0}
+  .nav-links{display:flex;gap:6px;flex-wrap:wrap;margin-left:auto}
+  .nav-links a{
+    color:var(--muted);font-size:13px;padding:6px 11px;border-radius:999px;border:1px solid transparent
+  }
+  .nav-links a:hover{color:var(--text);background:rgba(148,163,184,.1);text-decoration:none}
+
+  /* ---------- hero ---------- */
+  .hero{padding:72px 0 34px}
+  .eyebrow{display:inline-flex;align-items:center;gap:8px;font-size:12px;letter-spacing:1.6px;text-transform:uppercase;color:var(--cyan);border:1px solid rgba(34,211,238,.28);background:rgba(34,211,238,.06);padding:5px 12px;border-radius:999px}
+  h1{font-size:clamp(30px,4.4vw,52px);line-height:1.18;margin:18px 0 12px;letter-spacing:-.8px}
+  .gradient-text{
+    background:linear-gradient(100deg,#e0f2fe 0%,#67e8f9 38%,#a78bfa 78%);
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+  }
+  .hero p.lead{max-width:840px;color:var(--muted);font-size:17px;margin:0}
+  .hero-badges{display:flex;gap:8px;flex-wrap:wrap;margin-top:22px}
+  .badge{font-size:12px;color:#cbd5e1;border:1px solid var(--line-bright);background:rgba(15,23,42,.6);padding:5px 11px;border-radius:999px}
+  .badge b{color:var(--cyan);font-weight:600}
+
+  .keyline{
+    margin:34px 0 0;padding:20px 22px;border-radius:var(--radius);
+    border:1px solid rgba(34,211,238,.22);
+    background:linear-gradient(120deg,rgba(34,211,238,.08),rgba(167,139,250,.06));
+    display:flex;gap:18px;align-items:center;flex-wrap:wrap;
+  }
+  .keyline .quote{font-size:18px;font-weight:600}
+  .keyline .arrow{color:var(--cyan);font-size:22px}
+  .keyline .muted{color:var(--muted);font-size:14px}
+
+  section{padding:58px 0 10px;scroll-margin-top:72px}
+  .sec-head{display:flex;align-items:flex-end;gap:16px;flex-wrap:wrap;margin-bottom:8px}
+  .sec-num{font-family:var(--mono);font-size:12px;color:var(--cyan);letter-spacing:1px}
+  h2{font-size:clamp(23px,2.6vw,32px);margin:0;letter-spacing:-.4px}
+  .sec-head p{margin:0;color:var(--muted);font-size:14px;max-width:760px}
+  .rule{height:1px;background:linear-gradient(90deg,rgba(34,211,238,.6),rgba(30,41,59,.2));margin:18px 0 28px}
+
+  .card{
+    background:var(--panel);border:1px solid var(--line);border-radius:var(--radius);
+    padding:22px;backdrop-filter:blur(8px);
+  }
+  .card.soft{background:rgba(15,23,42,.42)}
+  .card h3{margin:0 0 10px;font-size:17px}
+  .card p{margin:0;color:var(--muted);font-size:14px}
+  .grid{display:grid;gap:16px}
+  .g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+  @media(max-width:900px){.g3,.g2{grid-template-columns:1fr}}
+
+  /* ---------- architecture ---------- */
+  .arch-shell{background:rgba(10,16,30,.6);border:1px solid var(--line);border-radius:var(--radius);padding:10px 10px 4px;overflow:hidden}
+  .arch-svg{width:100%;height:auto;display:block}
+  .arch-svg .node{fill:rgba(15,23,42,.94);stroke:var(--line-bright);stroke-width:1.4;rx:12}
+  .arch-svg .node.api{stroke:rgba(34,211,238,.55);fill:rgba(8,47,58,.5)}
+  .arch-svg .node.rt{stroke:rgba(96,165,250,.45)}
+  .arch-svg .node.tp{stroke:rgba(167,139,250,.42)}
+  .arch-svg .node.hw{stroke:rgba(52,211,153,.35);fill:rgba(6,38,31,.35)}
+  .arch-svg .arch-node{cursor:pointer;transition:filter .2s ease,opacity .2s ease}
+  .arch-svg .arch-node:hover{filter:drop-shadow(0 0 10px rgba(34,211,238,.5))}
+  .arch-svg .arch-node:hover .node{stroke:var(--cyan)}
+  .arch-svg text.t-main{fill:#e0f2fe;font-size:14px;font-weight:600;font-family:var(--sans)}
+  .arch-svg text.t-sub{fill:#8aa0b8;font-size:11px;font-family:var(--sans)}
+  .arch-svg text.t-bus{fill:#7dd3fc;font-size:11.5px;font-family:var(--sans);letter-spacing:.3px}
+  .arch-svg .wire{stroke:#33506b;stroke-width:1.3;fill:none}
+  .arch-svg .wire-flow{stroke:rgba(34,211,238,.62);stroke-width:1.6;stroke-dasharray:9 8;animation:dashflow 1.2s linear infinite}
+  .arch-svg .wire-flow-slow{stroke:rgba(167,139,250,.55);stroke-width:1.5;stroke-dasharray:8 8;animation:dashflow 1.6s linear infinite}
+  .arch-svg .wire-arrow{stroke:#3d5876;stroke-width:1.2;fill:none;marker-end:url(#archArrow)}
+  .arch-info{margin-top:12px;display:flex;gap:12px;align-items:flex-start;padding:14px 16px;border-radius:12px;border:1px dashed rgba(34,211,238,.28);background:rgba(8,47,58,.22);min-height:58px}
+  .arch-info .tag{flex:none;font-size:11px;color:var(--cyan);border:1px solid rgba(34,211,238,.3);border-radius:6px;padding:2px 7px;margin-top:3px}
+  .arch-info p{margin:0;font-size:13.5px;color:#b9c8d8}
+  .legend{display:flex;gap:18px;flex-wrap:wrap;margin-top:10px;color:var(--dim);font-size:12px}
+  .legend span{display:inline-flex;align-items:center;gap:6px}
+  .legend i{width:22px;height:2px;display:inline-block;border-radius:2px}
+
+  /* ---------- sequence ---------- */
+  .toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:12px}
+  button.btn{
+    font-family:var(--sans);font-size:13px;color:var(--text);cursor:pointer;
+    background:rgba(15,23,42,.9);border:1px solid var(--line-bright);border-radius:9px;padding:7px 14px;
+    transition:all .18s ease;
+  }
+  button.btn:hover{border-color:rgba(34,211,238,.55);color:#e0f2fe;transform:translateY(-1px)}
+  button.btn.primary{background:rgba(34,211,238,.12);border-color:rgba(34,211,238,.5);color:#cffafe}
+  .step-count{font-family:var(--mono);font-size:12px;color:var(--dim);margin-left:6px}
+  .seq-shell{background:rgba(10,16,30,.6);border:1px solid var(--line);border-radius:var(--radius);padding:6px 6px 0;overflow-x:auto}
+  .seq-svg{width:100%;min-width:900px;height:auto;display:block}
+  .seq-svg .life{stroke:#243247;stroke-width:1;stroke-dasharray:4 6;fill:none}
+  .seq-svg .head{fill:rgba(15,23,42,.98);stroke:#334155;stroke-width:1.2;rx:10}
+  .seq-svg .head-text{fill:#dbeafe;font-size:12.5px;font-weight:600;font-family:var(--sans);text-anchor:middle}
+  .seq-svg .head-sub{fill:#7d93ad;font-size:10px;font-family:var(--mono);text-anchor:middle}
+  .seq-svg .msg line{stroke:#3f5468;stroke-width:1.6;transition:stroke .25s ease,opacity .25s ease}
+  .seq-svg .msg text{fill:#8fa4bb;font-size:12.5px;font-family:var(--sans);transition:fill .25s ease}
+  .seq-svg .msg.done line{stroke:#2f6f88}
+  .seq-svg .msg.done text{fill:#7396a8}
+  .seq-svg .msg.active line{stroke:var(--cyan);stroke-width:2.8;filter:drop-shadow(0 0 6px rgba(34,211,238,.6))}
+  .seq-svg .msg.active text{fill:#ecfeff;font-weight:600}
+  .seq-svg .msg.ret line{stroke-dasharray:7 5}
+  .seq-svg .msg.fail line{stroke:#7f3b4a}
+  .seq-svg .msg.fail.active line{stroke:var(--red);filter:drop-shadow(0 0 6px rgba(248,113,113,.55))}
+  .seq-svg .msg.fail.active text{fill:#fee2e2}
+  .seq-svg .note rect{fill:rgba(30,41,59,.72);stroke:#3b4a61;stroke-width:1.2;rx:9}
+  .seq-svg .note text{fill:#94a3b8;font-size:12px;font-family:var(--sans);text-anchor:middle}
+  .seq-svg .note.active rect{fill:rgba(34,211,238,.1);stroke:rgba(34,211,238,.7);filter:drop-shadow(0 0 8px rgba(34,211,238,.35))}
+  .seq-svg .note.active text{fill:#e0f2fe}
+  .seq-svg .note.done rect{fill:rgba(30,41,59,.45);stroke:#2f3e52}
+  .seq-svg .note.done text{fill:#71859c}
+  .seq-svg marker#arrow{fill:#54708c}
+  .seq-svg marker#arrowC{fill:#22d3ee}
+  .seq-svg marker#arrowR{fill:#f87171}
+  .seq-desc{margin-top:12px;display:flex;gap:14px;align-items:flex-start;padding:15px 17px;border-radius:12px;border:1px solid var(--line);background:rgba(15,23,42,.55);min-height:70px}
+  .seq-desc .idx{flex:none;width:30px;height:30px;border-radius:9px;display:grid;place-items:center;font-family:var(--mono);font-size:12px;color:#a5f3fc;border:1px solid rgba(34,211,238,.4);background:rgba(34,211,238,.08)}
+  .seq-desc p{margin:0;font-size:13.5px;color:#b9c8d8}
+  .seq-desc p b{color:#e0f2fe;font-weight:600}
+
+  /* ---------- flow ---------- */
+  .flow{display:flex;flex-direction:column;gap:0}
+  .flow-node{
+    display:flex;gap:14px;align-items:flex-start;padding:15px 17px;border-radius:14px;
+    border:1px solid var(--line);background:rgba(15,23,42,.55);transition:all .3s ease;
+  }
+  .flow-node .num{
+    flex:none;width:28px;height:28px;border-radius:8px;display:grid;place-items:center;
+    font-family:var(--mono);font-size:12px;color:#7d93ad;border:1px solid var(--line-bright);background:rgba(30,41,59,.6);
+    transition:all .3s ease;
+  }
+  .flow-node h4{margin:0 0 3px;font-size:14.5px;font-weight:600;color:#dbeafe}
+  .flow-node p{margin:0;font-size:13px;color:var(--muted)}
+  .flow-node code{font-family:var(--mono);font-size:12px;color:#7dd3fc;background:rgba(34,211,238,.07);padding:1px 5px;border-radius:5px}
+  .flow-node.decision{border-color:rgba(251,191,36,.34);background:rgba(41,32,10,.32)}
+  .flow-node.decision h4{color:#fde68a}
+  .flow-node.danger{border-color:rgba(248,113,113,.26);background:rgba(45,16,22,.28)}
+  .flow-node.danger h4{color:#fecaca}
+  .flow-node.active{border-color:rgba(34,211,238,.75);background:rgba(8,47,58,.5);box-shadow:0 0 0 1px rgba(34,211,238,.2),0 0 24px rgba(34,211,238,.12)}
+  .flow-node.active .num{color:#cffafe;border-color:rgba(34,211,238,.7);background:rgba(34,211,238,.16);box-shadow:0 0 12px rgba(34,211,238,.3)}
+  .flow-node.done{opacity:.62}
+  .flow-node.done .num{color:#34d399;border-color:rgba(52,211,153,.45)}
+  .flow-conn{height:26px;display:flex;align-items:center;justify-content:center;color:#3f5468;font-size:14px;user-select:none}
+  .flow-conn::before{content:"";width:1px;height:18px;background:linear-gradient(#334155,#22d3ee55);margin-right:8px}
+  .flow-side{margin-top:16px;display:grid;gap:12px;grid-template-columns:1fr 1fr}
+
+  /* ---------- data plane ---------- */
+  .pipeline{display:flex;gap:8px;align-items:stretch;flex-wrap:wrap;margin-top:6px}
+  .pipe-step{flex:1;min-width:140px;border:1px solid var(--line);background:rgba(15,23,42,.55);border-radius:12px;padding:13px 14px;position:relative}
+  .pipe-step b{display:block;color:#dbeafe;font-size:13.5px;margin-bottom:3px}
+  .pipe-step span{color:var(--muted);font-size:12px;line-height:1.5;display:block}
+  .pipe-arrow{align-self:center;color:var(--cyan);font-size:18px;flex:none;opacity:.7}
+  @media(max-width:760px){.pipe-arrow{display:none}}
+
+  /* ---------- guide ---------- */
+  .guide-grid{display:grid;grid-template-columns:250px 1fr;gap:22px;align-items:start}
+  @media(max-width:940px){.guide-grid{grid-template-columns:1fr}}
+  .side-nav{position:sticky;top:76px;display:flex;flex-direction:column;gap:4px;padding:14px;border:1px solid var(--line);border-radius:var(--radius);background:rgba(15,23,42,.5)}
+  .side-nav a{font-size:12.5px;color:var(--muted);padding:7px 9px;border-radius:8px;display:flex;gap:8px;align-items:center}
+  .side-nav a:hover{color:#e0f2fe;background:rgba(148,163,184,.08);text-decoration:none}
+  .side-nav a span{font-family:var(--mono);font-size:10.5px;color:var(--cyan)}
+  .step-card{border:1px solid var(--line);border-radius:var(--radius);background:var(--panel);padding:20px 22px;margin-bottom:16px}
+  .step-card .step-top{display:flex;align-items:center;gap:12px;margin-bottom:8px}
+  .step-card .step-top .n{width:34px;height:34px;flex:none;border-radius:10px;display:grid;place-items:center;font-family:var(--mono);font-size:13px;color:#cffafe;background:rgba(34,211,238,.1);border:1px solid rgba(34,211,238,.35)}
+  .step-card h3{margin:0;font-size:17px}
+  .step-card .path{font-family:var(--mono);font-size:11.5px;color:#7dd3fc;word-break:break-all;display:block;margin-top:4px}
+  .step-card p{margin:8px 0 0;color:var(--muted);font-size:13.5px}
+  pre.code{
+    margin:14px 0 0;padding:16px 18px;border-radius:12px;overflow-x:auto;
+    background:#080d18;border:1px solid #1c2a40;color:#cbd5e1;
+    font-family:var(--mono);font-size:12.5px;line-height:1.65;
+  }
+  pre.code .c{color:#6b8a72}
+  pre.code .k{color:#c4b5fd}
+  pre.code .s{color:#86efac}
+  .callout{margin-top:14px;padding:13px 15px;border-radius:11px;border-left:3px solid var(--amber);background:rgba(120,83,15,.12);color:#e7d7a8;font-size:13px}
+  .callout.red{border-left-color:var(--red);background:rgba(120,25,35,.14);color:#fecaca}
+  .callout.green{border-left-color:var(--green);background:rgba(15,90,60,.14);color:#bbf7d0}
+  table.contract{width:100%;border-collapse:collapse;margin-top:12px;font-size:13px}
+  table.contract th,table.contract td{border-bottom:1px solid var(--line);padding:10px 12px;text-align:left;vertical-align:top}
+  table.contract th{color:#cbd5e1;font-weight:600;font-size:12.5px;background:rgba(30,41,59,.35)}
+  table.contract td{color:var(--muted)}
+  table.contract td code{font-family:var(--mono);color:#7dd3fc;font-size:12px}
+  .tagreq{display:inline-block;font-size:10px;padding:1px 6px;border-radius:5px;border:1px solid}
+  .tagreq.must{color:#fecaca;border-color:rgba(248,113,113,.4);background:rgba(248,113,113,.08)}
+  .tagreq.opt{color:#bbf7d0;border-color:rgba(52,211,153,.35);background:rgba(52,211,153,.08)}
+  .pitfalls{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:4px}
+  @media(max-width:860px){.pitfalls{grid-template-columns:1fr}}
+  .pitfall{padding:15px 16px;border-radius:12px;border:1px solid var(--line);background:rgba(15,23,42,.5)}
+  .pitfall h4{margin:0 0 5px;font-size:14px;color:#fecaca}
+  .pitfall p{margin:0;color:var(--muted);font-size:12.8px}
+  .map-table td:first-child{white-space:nowrap}
+  code.inline{font-family:var(--mono);font-size:12px;color:#7dd3fc;background:rgba(34,211,238,.07);padding:1px 5px;border-radius:5px}
+
+  footer{margin-top:64px;padding:26px 0 48px;border-top:1px solid var(--line);color:var(--dim);font-size:12.5px}
+  footer .wrap{display:flex;justify-content:space-between;gap:16px;flex-wrap:wrap}
+
+  @keyframes dashflow{to{stroke-dashoffset:-34}}
+  @keyframes breathe{0%,100%{opacity:.55;transform:scale(.92)}50%{opacity:1;transform:scale(1.08)}}
+  @media(prefers-reduced-motion:reduce){
+    html{scroll-behavior:auto}
+    .arch-svg .wire-flow,.arch-svg .wire-flow-slow,.brand-dot{animation:none}
+    .flow-node,button.btn{transition:none}
+  }
+</style>
+</head>
+<body>
+
+<nav class="nav">
+  <div class="nav-inner">
+    <div class="brand"><span class="brand-dot"></span>TENT 路径图解 <small>Transfer Engine NEXT</small></div>
+    <div class="nav-links">
+      <a href="#arch">架构</a>
+      <a href="#sequence">时序</a>
+      <a href="#flow">提交流程</a>
+      <a href="#datapath">数据平面</a>
+      <a href="#backend">新后端</a>
+      <a href="#contract">契约</a>
+      <a href="#pitfalls">避坑</a>
+      <a href="#map">源码地图</a>
+    </div>
+  </div>
+</nav>
+
+<header class="hero wrap">
+  <div class="eyebrow">Mooncake / mooncake-transfer-engine / tent</div>
+  <h1><span class="gradient-text">TENT 请求路径</span><br>从一行 <code class="inline">submitTransfer</code> 到真正落盘 / 落显存</h1>
+  <p class="lead">
+    TENT 把“怎么搬”从应用手里拿走：应用只声明<b>搬哪块数据</b>，运行时负责<b>选后端、选设备、切分、调度、容错</b>。
+    下面用动态架构图、时序图、流程图和数据流图，把这条路径拆开，并给出接入一个新 Transport 后端的完整清单。
+  </p>
+  <div class="hero-badges">
+    <span class="badge"><b>声明式 API</b> · Request / Batch</span>
+    <span class="badge"><b>运行时选路</b> · TransportSelector</span>
+    <span class="badge"><b>切片调度</b> · Slice / Rail</span>
+    <span class="badge"><b>运行时容错</b> · Failover</span>
+    <span class="badge"><b>插件后端</b> · Transport 接口</span>
+  </div>
+
+  <div class="keyline">
+    <div class="quote">应用说：“把 target_offset 处的 N 字节搬过来。”</div>
+    <div class="arrow">→</div>
+    <div class="quote" style="color:#c4b5fd">TENT 决定：“用哪个 transport、哪张卡、哪条 rail、切成几片、失败了换谁。”</div>
+    <div class="muted">策略集中在 runtime，后端只专注搬运。</div>
+  </div>
+</header>
+
+<!-- ================= 架构 ================= -->
+<section id="arch" class="wrap">
+  <div class="sec-head">
+    <span class="sec-num">01</span>
+    <h2>整体架构与数据流</h2>
+    <p>点击任一模块查看职责。虚线是控制/调用流，底部一行是真正产生 I/O 的数据平面。</p>
+  </div>
+  <div class="rule"></div>
+
+  <div class="arch-shell">
+    <svg class="arch-svg" viewBox="0 0 1200 540" role="img" aria-label="TENT 分层架构图">
+      <defs>
+        <marker id="archArrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#54708c"/>
+        </marker>
+      </defs>
+
+      <!-- 应用层 -->
+      <g class="arch-node" data-title="应用 / API" data-info="应用只描述数据：opcode(READ/WRITE)、source、target_id、target_offset、length，可选 priority、intent_type、transport_hint、deadline_ns。TENT 不要求应用指定 RDMA/TCP 等后端。">
+        <rect class="node api" x="360" y="16" width="480" height="62"/>
+        <text class="t-main" x="600" y="42" text-anchor="middle">Application / Python / C++ API</text>
+        <text class="t-sub" x="600" y="62" text-anchor="middle">submitTransfer(batch_id, requests) · getTransferStatus(batch_id, task_id)</text>
+      </g>
+
+      <!-- API -> runtime bus -->
+      <line class="wire-flow" x1="600" y1="78" x2="600" y2="112"/>
+      <line class="wire-flow" x1="132" y1="112" x2="1068" y2="112"/>
+      <line class="wire" x1="132" y1="112" x2="132" y2="148"/>
+      <line class="wire" x1="366" y1="112" x2="366" y2="148"/>
+      <line class="wire" x1="600" y1="112" x2="600" y2="148"/>
+      <line class="wire" x1="834" y1="112" x2="834" y2="148"/>
+      <line class="wire" x1="1068" y1="112" x2="1068" y2="148"/>
+      <text class="t-bus" x="24" y="104">① 声明式请求进入运行时</text>
+
+      <!-- runtime row -->
+      <g class="arch-node" data-title="校验与合并" data-info="validateTransportHint 检查 transport_hint 是否已注册且可用；merge_requests 为真时把地址连续、可合并的请求合并成一个物理 owner task，派生任务共享同一物理任务状态。">
+        <rect class="node rt" x="30" y="150" width="204" height="84"/>
+        <text class="t-main" x="132" y="181" text-anchor="middle">请求校验 / 合并</text>
+        <text class="t-sub" x="132" y="202" text-anchor="middle">hint · merge_requests</text>
+        <text class="t-sub" x="132" y="220" text-anchor="middle">batch 容量 · 参数</text>
+      </g>
+      <g class="arch-node" data-title="段与内存解析" data-info="通过 ControlService / SegmentManager 取本地或远端 SegmentDesc：buffer 区间、location（cpu/cuda/npu/xpu...）、rpc_server_addr、device/topology 信息。再由 Platform 判断 source 指针是主机内存还是设备内存。">
+        <rect class="node rt" x="264" y="150" width="204" height="84"/>
+        <text class="t-main" x="366" y="181" text-anchor="middle">段与内存解析</text>
+        <text class="t-sub" x="366" y="202" text-anchor="middle">SegmentManager</text>
+        <text class="t-sub" x="366" y="220" text-anchor="middle">BufferDesc · memory type</text>
+      </g>
+      <g class="arch-node" data-title="TransportSelector" data-info="按 policy 顺序匹配 segment_type、intent_type、priority、same_machine、local/remote 内存类型、size；命中后取 transports 列表、device_mask、qp_pool。transports 为空时回退到 buffer 注册时登记的 transports。">
+        <rect class="node rt" x="498" y="150" width="204" height="84"/>
+        <text class="t-main" x="600" y="181" text-anchor="middle">TransportSelector</text>
+        <text class="t-sub" x="600" y="202" text-anchor="middle">policy · intent · priority</text>
+        <text class="t-sub" x="600" y="220" text-anchor="middle">size · device_mask · qp_pool</text>
+      </g>
+      <g class="arch-node" data-title="AdmissionQueue（可选）" data-info="enable_runtime_queue 打开后，请求先进入准入队列：按 QoS 优先级、字节预算、deadline 做排队/晋升/丢弃，再按 dispatch window 分批下发到 transport。默认关闭，直接提交。">
+        <rect class="node rt" x="732" y="150" width="204" height="84"/>
+        <text class="t-main" x="834" y="181" text-anchor="middle">AdmissionQueue</text>
+        <text class="t-sub" x="834" y="202" text-anchor="middle">QoS · deadline</text>
+        <text class="t-sub" x="834" y="220" text-anchor="middle">dispatch window（可选）</text>
+      </g>
+      <g class="arch-node" data-title="ProxyManager（可选）" data-info="当 XPU/MLU 等设备内存没有直连路径时，runtime 自动构造 staged transfer：先在本机 host stage buffer 与设备之间拷贝，再用主机网络 transport 搬到对端。对应用透明。">
+        <rect class="node rt" x="966" y="150" width="204" height="84"/>
+        <text class="t-main" x="1068" y="181" text-anchor="middle">ProxyManager</text>
+        <text class="t-sub" x="1068" y="202" text-anchor="middle">staging / proxy</text>
+        <text class="t-sub" x="1068" y="220" text-anchor="middle">host ↔ device 中转</text>
+      </g>
+
+      <!-- runtime chain arrows -->
+      <line class="wire-arrow" x1="238" y1="192" x2="258" y2="192"/>
+      <line class="wire-arrow" x1="472" y1="192" x2="492" y2="192"/>
+      <line class="wire-arrow" x1="706" y1="192" x2="726" y2="192"/>
+      <line class="wire-arrow" x1="940" y1="192" x2="960" y2="192"/>
+
+      <!-- runtime -> transport bus -->
+      <line class="wire-flow" x1="600" y1="234" x2="600" y2="268"/>
+      <line class="wire-flow" x1="108" y1="268" x2="1088" y2="268"/>
+      <line class="wire" x1="108" y1="268" x2="108" y2="306"/>
+      <line class="wire" x1="304" y1="268" x2="304" y2="306"/>
+      <line class="wire" x1="500" y1="268" x2="500" y2="306"/>
+      <line class="wire" x1="696" y1="268" x2="696" y2="306"/>
+      <line class="wire" x1="892" y1="268" x2="892" y2="306"/>
+      <line class="wire" x1="1088" y1="268" x2="1088" y2="306"/>
+      <text class="t-bus" x="24" y="262">② allocateSubBatch / submitTransferTasks（按 transport 分发）</text>
+
+      <!-- transport row -->
+      <g class="arch-node" data-title="RDMA" data-info="基于 ibverbs：注册 MR / 建立 QP，把请求切成 slice 后按 EWMA 带宽 + NUMA 距离选 device/rail，投递 WR。支持多 rail、失败重试与 failover。">
+        <rect class="node tp" x="20" y="310" width="176" height="66"/>
+        <text class="t-main" x="108" y="338" text-anchor="middle">RDMA</text>
+        <text class="t-sub" x="108" y="358" text-anchor="middle">ibverbs · rail · slice</text>
+      </g>
+      <g class="arch-node" data-title="UB" data-info="面向 UB / URMA 互联：主体逻辑在 UbTransport 内完成 rail 健康、路径排序、endpoint 重建与配额；selector 只负责选中 UB。">
+        <rect class="node tp" x="216" y="310" width="176" height="66"/>
+        <text class="t-main" x="304" y="338" text-anchor="middle">UB</text>
+        <text class="t-sub" x="304" y="358" text-anchor="middle">URMA · rail health</text>
+      </g>
+      <g class="arch-node" data-title="TCP" data-info="通过控制面 RPC 调用对端 SendData/RecvData，workers 线程池并发执行。CPU-only 构建也能借对端 device-enabled RPC 处理器完成 GPU 暂存拷贝。">
+        <rect class="node tp" x="412" y="310" width="176" height="66"/>
+        <text class="t-main" x="500" y="338" text-anchor="middle">TCP</text>
+        <text class="t-sub" x="500" y="358" text-anchor="middle">RPC SendData / RecvData</text>
+      </g>
+      <g class="arch-node" data-title="HP_TCP" data-info="高吞吐多流 TCP 后端，当前主要面向主机内存；有自己的 bootstrap、endpoint 发布、incarnation、credit 与错误分类。">
+        <rect class="node tp" x="608" y="310" width="176" height="66"/>
+        <text class="t-main" x="696" y="338" text-anchor="middle">HP_TCP</text>
+        <text class="t-sub" x="696" y="358" text-anchor="middle">multi-stream · credit</text>
+      </g>
+      <g class="arch-node" data-title="SHM / NVLink" data-info="同机路径：SHM 通过共享内存传递；NVLink/MNNVL 走 GPU P2P。selector 只在 same_machine 时允许这些后端。">
+        <rect class="node tp" x="804" y="310" width="176" height="66"/>
+        <text class="t-main" x="892" y="338" text-anchor="middle">SHM / NVLink</text>
+        <text class="t-sub" x="892" y="358" text-anchor="middle">同机 P2P / 共享内存</text>
+      </g>
+      <g class="arch-node" data-title="GDS / io_uring" data-info="文件段路径：GDS 走 GPU Direct Storage，io_uring 走异步文件 I/O；默认 file 策略顺序是 GDS → IOURING。">
+        <rect class="node tp" x="1000" y="310" width="176" height="66"/>
+        <text class="t-main" x="1088" y="338" text-anchor="middle">GDS / io_uring</text>
+        <text class="t-sub" x="1088" y="358" text-anchor="middle">文件段 · 异步 I/O</text>
+      </g>
+
+      <!-- transport -> hardware bus -->
+      <line class="wire-flow-slow" x1="108" y1="376" x2="108" y2="402"/>
+      <line class="wire-flow-slow" x1="304" y1="376" x2="304" y2="402"/>
+      <line class="wire-flow-slow" x1="500" y1="376" x2="500" y2="402"/>
+      <line class="wire-flow-slow" x1="696" y1="376" x2="696" y2="402"/>
+      <line class="wire-flow-slow" x1="892" y1="376" x2="892" y2="402"/>
+      <line class="wire-flow-slow" x1="1088" y1="376" x2="1088" y2="402"/>
+      <line class="wire-flow-slow" x1="108" y1="402" x2="1088" y2="402"/>
+      <line class="wire" x1="180" y1="402" x2="180" y2="448"/>
+      <line class="wire" x1="460" y1="402" x2="460" y2="448"/>
+      <line class="wire" x1="740" y1="402" x2="740" y2="448"/>
+      <line class="wire" x1="1020" y1="402" x2="1020" y2="448"/>
+      <text class="t-bus" x="24" y="396">③ 数据平面：WQE / SendData / memcpy / cudaMemcpy / pread</text>
+
+      <!-- hardware row -->
+      <g class="arch-node" data-title="Peer NIC / Rail" data-info="RDMA/UB 后端最终把 WR 投到具体 device 的 QP，由 NIC 完成 DMA，CQ 轮询拿到完成状态。device_mask 与 rail 选择都在这里生效。">
+        <rect class="node hw" x="55" y="448" width="250" height="66"/>
+        <text class="t-main" x="180" y="476" text-anchor="middle">Peer NIC / Rail</text>
+        <text class="t-sub" x="180" y="496" text-anchor="middle">WQE · CQ · DMA</text>
+      </g>
+      <g class="arch-node" data-title="Peer engine（RPC）" data-info="TCP/HP_TCP 由本端 worker 调用对端 RPC handler；真正的目标端拷贝发生在对端进程内。因此“发起请求的进程”不一定等于“执行 I/O 的进程”。">
+        <rect class="node hw" x="335" y="448" width="250" height="66"/>
+        <text class="t-main" x="460" y="476" text-anchor="middle">Peer engine（RPC）</text>
+        <text class="t-sub" x="460" y="496" text-anchor="middle">SendData / RecvData</text>
+      </g>
+      <g class="arch-node" data-title="GPU / NVLink / CXL" data-info="设备内存路径：cudaMemcpy / hipMemcpy / NVLink P2P / memfabric 等。RDMA 直连需要注册 dma-buf 或 GPUDirect；否则由 runtime 自动走 host staging。">
+        <rect class="node hw" x="615" y="448" width="250" height="66"/>
+        <text class="t-main" x="740" y="476" text-anchor="middle">GPU / NVLink / CXL</text>
+        <text class="t-sub" x="740" y="496" text-anchor="middle">cudaMemcpy · P2P</text>
+      </g>
+      <g class="arch-node" data-title="Local SHM / File" data-info="同机共享内存（shm_open + offset）或本地文件（pread/pwrite、io_uring、GDS）。它们通常只在 same_machine / File segment 下被选中。">
+        <rect class="node hw" x="895" y="448" width="250" height="66"/>
+        <text class="t-main" x="1020" y="476" text-anchor="middle">Local SHM / File</text>
+        <text class="t-sub" x="1020" y="496" text-anchor="middle">shm_open · pread / pwrite</text>
+      </g>
+    </svg>
+  </div>
+  <div class="arch-info">
+    <span class="tag">职责</span>
+    <p id="archInfo">点击上方任意模块，这里会显示它在请求路径中的职责与关键字段。</p>
+  </div>
+  <div class="legend">
+    <span><i style="background:linear-gradient(90deg,#22d3ee,#0ea5e9)"></i>控制 / 调用流</span>
+    <span><i style="background:linear-gradient(90deg,#a78bfa,#7c3aed)"></i>数据平面</span>
+    <span>后端只实现 <code class="inline">Transport</code> 接口，不参与策略决策</span>
+  </div>
+</section>
+
+<!-- ================= 时序 ================= -->
+<section id="sequence" class="wrap">
+  <div class="sec-head">
+    <span class="sec-num">02</span>
+    <h2>一次请求的时序图</h2>
+    <p>对应 <code class="inline">TransferEngineImpl::submitTransfer → resolveTransport → commitPreparedSubmit → pollTaskStatus</code>。点击播放或逐步查看。</p>
+  </div>
+  <div class="rule"></div>
+
+  <div class="toolbar">
+    <button class="btn primary" id="seqPlay">▶ 播放</button>
+    <button class="btn" id="seqPrev">上一步</button>
+    <button class="btn" id="seqNext">下一步</button>
+    <button class="btn" id="seqReset">重置</button>
+    <span class="step-count" id="seqCount">0 / 14</span>
+  </div>
+
+  <div class="seq-shell">
+    <svg class="seq-svg" viewBox="0 0 1180 790" role="img" aria-label="TENT 请求时序图">
+      <defs>
+        <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#54708c"/>
+        </marker>
+        <marker id="arrowC" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#22d3ee"/>
+        </marker>
+        <marker id="arrowR" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M0,0 L10,5 L0,10 z" fill="#f87171"/>
+        </marker>
+      </defs>
+
+      <!-- lifelines -->
+      <line class="life" x1="90" y1="58" x2="90" y2="782"/>
+      <line class="life" x1="280" y1="58" x2="280" y2="782"/>
+      <line class="life" x1="470" y1="58" x2="470" y2="782"/>
+      <line class="life" x1="660" y1="58" x2="660" y2="782"/>
+      <line class="life" x1="860" y1="58" x2="860" y2="782"/>
+      <line class="life" x1="1070" y1="58" x2="1070" y2="782"/>
+
+      <!-- heads -->
+      <rect class="head" x="15" y="16" width="150" height="42"/>
+      <text class="head-text" x="90" y="35">Application</text>
+      <text class="head-sub" x="90" y="50">调用方</text>
+
+      <rect class="head" x="205" y="16" width="150" height="42"/>
+      <text class="head-text" x="280" y="35">TransferEngine</text>
+      <text class="head-sub" x="280" y="50">runtime</text>
+
+      <rect class="head" x="395" y="16" width="150" height="42"/>
+      <text class="head-text" x="470" y="35">SegmentManager</text>
+      <text class="head-sub" x="470" y="50">control plane</text>
+
+      <rect class="head" x="585" y="16" width="150" height="42"/>
+      <text class="head-text" x="660" y="35">Selector</text>
+      <text class="head-sub" x="660" y="50">policy</text>
+
+      <rect class="head" x="785" y="16" width="150" height="42"/>
+      <text class="head-text" x="860" y="35">Transport</text>
+      <text class="head-sub" x="860" y="50">RDMA / UB / TCP…</text>
+
+      <rect class="head" x="995" y="16" width="150" height="42"/>
+      <text class="head-text" x="1070" y="35">Worker / NIC</text>
+      <text class="head-sub" x="1070" y="50">执行平面</text>
+
+      <!-- 1 -->
+      <g class="msg" data-step="1">
+        <line x1="96" y1="110" x2="272" y2="110" marker-end="url(#arrow)"/>
+        <text x="184" y="100" text-anchor="middle">submitTransfer(batch, requests)</text>
+      </g>
+
+      <!-- 2 note -->
+      <g class="note" data-step="2">
+        <rect x="150" y="138" width="260" height="38"/>
+        <text x="280" y="162">① 校验 transport_hint　② 合并可合并请求</text>
+      </g>
+
+      <!-- 3 -->
+      <g class="msg" data-step="3">
+        <line x1="286" y1="208" x2="462" y2="208" marker-end="url(#arrow)"/>
+        <text x="374" y="198" text-anchor="middle">getRemoteCached(target_id)</text>
+      </g>
+
+      <!-- 4 -->
+      <g class="msg ret" data-step="4">
+        <line x1="464" y1="252" x2="292" y2="252" marker-end="url(#arrow)"/>
+        <text x="378" y="242" text-anchor="middle">SegmentDesc{buffers, location, rpc_server_addr}</text>
+      </g>
+
+      <!-- 5 -->
+      <g class="msg" data-step="5">
+        <line x1="286" y1="300" x2="652" y2="300" marker-end="url(#arrow)"/>
+        <text x="469" y="290" text-anchor="middle">select(context, transports, index, hint)</text>
+      </g>
+
+      <!-- 6 -->
+      <g class="msg ret" data-step="6">
+        <line x1="654" y1="344" x2="292" y2="344" marker-end="url(#arrow)"/>
+        <text x="473" y="334" text-anchor="middle">SelectionResult{transport, device_mask, qp_pool, staging_params}</text>
+      </g>
+
+      <!-- 7 -->
+      <g class="msg" data-step="7">
+        <line x1="286" y1="392" x2="852" y2="392" marker-end="url(#arrow)"/>
+        <text x="569" y="382" text-anchor="middle">allocateSubBatch(sub_batch, max_size)　懒创建，每个 batch/transport 一份</text>
+      </g>
+
+      <!-- 8 -->
+      <g class="msg" data-step="8">
+        <line x1="286" y1="440" x2="852" y2="440" marker-end="url(#arrow)"/>
+        <text x="569" y="430" text-anchor="middle">submitTransferTasks(sub_batch, requests)　all-or-nothing</text>
+      </g>
+
+      <!-- 9 -->
+      <g class="msg" data-step="9">
+        <line x1="866" y1="488" x2="1062" y2="488" marker-end="url(#arrow)"/>
+        <text x="964" y="478" text-anchor="middle">切片 / 选 rail / 投递 WQE 或线程入队</text>
+      </g>
+
+      <!-- 10 -->
+      <g class="msg ret" data-step="10">
+        <line x1="1064" y1="532" x2="872" y2="532" marker-end="url(#arrow)"/>
+        <text x="968" y="522" text-anchor="middle">completion（CQE / 线程完成）</text>
+      </g>
+
+      <!-- 11 -->
+      <g class="msg" data-step="11">
+        <line x1="96" y1="580" x2="272" y2="580" marker-end="url(#arrow)"/>
+        <text x="184" y="570" text-anchor="middle">getTransferStatus / waitTransferCompletion</text>
+      </g>
+
+      <!-- 12 -->
+      <g class="msg" data-step="12">
+        <line x1="286" y1="628" x2="852" y2="628" marker-end="url(#arrow)"/>
+        <text x="569" y="618" text-anchor="middle">getTransferStatus(sub_batch, sub_task_id)</text>
+      </g>
+
+      <!-- 13 -->
+      <g class="msg ret" data-step="13">
+        <line x1="274" y1="676" x2="102" y2="676" marker-end="url(#arrow)"/>
+        <text x="188" y="666" text-anchor="middle">{COMPLETED, transferred_bytes}</text>
+      </g>
+
+      <!-- 14 failover -->
+      <g class="msg ret fail" data-step="14">
+        <line x1="286" y1="730" x2="652" y2="730" marker-end="url(#arrowR)"/>
+        <text x="469" y="720" text-anchor="middle">失败时：resubmitTransferTask → 下一候选 transport（排除已失败后端）</text>
+      </g>
+    </svg>
+  </div>
+
+  <div class="seq-desc">
+    <span class="idx" id="seqIdx">–</span>
+    <p id="seqText">点击“播放”或“下一步”，查看每个阶段在代码里实际做什么。</p>
+  </div>
+</section>
+
+<!-- ================= 提交流程 ================= -->
+<section id="flow" class="wrap">
+  <div class="sec-head">
+    <span class="sec-num">03</span>
+    <h2>提交流程图（含选路与失败分支）</h2>
+    <p>从进入引擎到状态终态。注意：<b>选路发生在提交时，也可以在 poll 失败后重新发生</b>。</p>
+  </div>
+  <div class="rule"></div>
+
+  <div class="grid g2" style="align-items:start">
+    <div>
+      <div class="toolbar">
+        <button class="btn primary" id="flowPlay">▶ 播放流程</button>
+        <button class="btn" id="flowNext">下一步</button>
+        <button class="btn" id="flowReset">重置</button>
+        <span class="step-count" id="flowCount">0 / 13</span>
+      </div>
+      <div class="flow" id="flowList">
+        <div class="flow-node" data-step="0">
+          <span class="num">1</span>
+          <div><h4>submitTransfer(batch_id, requests)</h4><p>应用给出 target_id、offset、length、opcode；可选 priority、intent_type、transport_hint、deadline_ns。</p></div>
+        </div>
+        <div class="flow-conn"></div>
+        <div class="flow-node" data-step="1">
+          <span class="num">2</span>
+          <div><h4>校验 + 合并</h4><p><code>validateTransportHint</code> 校验 pin 的后端；<code>mergeRequests</code> 合并连续区间，生成 owner task 与 derived alias。</p></div>
+        </div>
+        <div class="flow-conn"></div>
+        <div class="flow-node" data-step="2">
+          <span class="num">3</span>
+          <div><h4>定位目标段与内存类型</h4><p><code>SegmentManager::getRemoteCached</code> 拿 SegmentDesc；<code>Platform::getLoader().getMemoryType(source)</code> 区分 CPU / CUDA / NPU / XPU。</p></div>
+        </div>
+        <div class="flow-conn"></div>
+        <div class="flow-node decision" data-step="3">
+          <span class="num">4</span>
+          <div><h4>是否需要 staging？</h4><p>XPU/MLU、无直连设备内存、策略只允许主机网络时：runtime 选 host stage buffer，由 <code>ProxyManager</code> 拆分并二次提交；否则直接走原内存。</p></div>
+        </div>
+        <div class="flow-conn"></div>
+        <div class="flow-node" data-step="4">
+          <span class="num">5</span>
+          <div><h4>TransportSelector 按 policy 匹配</h4><p>顺序匹配 segment_type、intent、priority、same_machine、local/remote memory、min/max size；第一个命中即胜出。得到 transports 列表、device_mask、qp_pool、staging_params。</p></div>
+        </div>
+        <div class="flow-conn"></div>
+        <div class="flow-node" data-step="5">
+          <span class="num">6</span>
+          <div><h4>按 transport_index / hint 落点</h4><p>hint 被重排到列表首位并排除在 failover 候选中；<code>transport_index</code> 取第 N 个候选。还要再过 capability 门禁。</p></div>
+        </div>
+        <div class="flow-conn"></div>
+        <div class="flow-node" data-step="6">
+          <span class="num">7</span>
+          <div><h4>allocateSubBatch（懒创建）</h4><p>每个 <code>Batch</code> 的每种 transport 只创建一次；同一 transport 的请求共享一个 SubBatch。</p></div>
+        </div>
+        <div class="flow-conn"></div>
+        <div class="flow-node" data-step="7">
+          <span class="num">8</span>
+          <div><h4>submitTransferTasks（按策略分组）</h4><p>RDMA / UB 需要按 <code>(device_mask, qp_pool)</code> 分组，保证一个 SubBatch 内策略同构；其余后端一次提交。</p></div>
+        </div>
+        <div class="flow-conn"></div>
+        <div class="flow-node" data-step="8">
+          <span class="num">9</span>
+          <div><h4>后端执行：切片 / 选设备 / 投递</h4><p>RDMA 按 EWMA 带宽 + NUMA tier 选 rail，切 slice 投 WR；TCP 线程池调对端 RPC；SHM 直接 memcpy。</p></div>
+        </div>
+        <div class="flow-conn"></div>
+        <div class="flow-node" data-step="9">
+          <span class="num">10</span>
+          <div><h4>轮询 getTransferStatus</h4><p>PENDING → COMPLETED / FAILED / TIMEOUT / CANCELED。先写 <code>transferred_bytes</code>，再发布 COMPLETED（acquire/release 配对）。</p></div>
+        </div>
+        <div class="flow-conn"></div>
+        <div class="flow-node danger" data-step="10">
+          <span class="num">11</span>
+          <div><h4>失败 → failover</h4><p><code>xport_priority</code> 递增，重新 <code>resolveTransport</code>，换下一个候选；hint 明确 pin 的后端不会被重新选回。超过 <code>max_failover_attempts</code> 才终态失败。</p></div>
+        </div>
+        <div class="flow-conn"></div>
+        <div class="flow-node" data-step="11">
+          <span class="num">12</span>
+          <div><h4>终态：COMPLETED 或错误返回</h4><p>成功后 freeBatch 回收 SubBatch；失败保留错误，交由调用方决定重试或放弃。</p></div>
+        </div>
+        <div class="flow-conn"></div>
+        <div class="flow-node" data-step="12">
+          <span class="num">13</span>
+          <div><h4>指标收尾</h4><p>记录逻辑请求与物理 attempt 的完成、失败阶段（submit/poll）、带宽与延迟，供 telemetry 和下次选路使用。</p></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="grid">
+      <div class="card soft">
+        <h3>输入：应用只说“搬什么”</h3>
+        <pre class="code">Request {
+  opcode        : READ | WRITE
+  source        : 本端数据指针
+  target_id     : 目标段
+  target_offset : 目标段内偏移
+  length        : 字节数
+  priority      : HIGH | MEDIUM | LOW      <span class="c">// QoS</span>
+  intent_type   : FOREGROUND_GET | ...     <span class="c">// 业务意图</span>
+  transport_hint: UNSPEC | RDMA | TCP ...  <span class="c">// 单请求 pin</span>
+  deadline_ns   : 0 = 无 deadline
+}</pre>
+      </div>
+      <div class="card soft">
+        <h3>输出：运行时说“怎么搬”</h3>
+        <pre class="code">SelectionResult {
+  transport     : RDMA / UB / TCP / ...
+  device_mask   : 允许的 NIC 位图
+  qp_pool       : RDMA 命名 QP 池（可选）
+  staging_params: 非空 = 需要 host 中转
+}</pre>
+      </div>
+      <div class="callout green" style="margin-top:0">
+        <b>关键不变量：</b>一个物理 owner task 可能对应多个公开 task（请求被合并）。它们的 <code>sub_task_id</code> 在提交前统一改写，失败/完成状态会镜像回所有 alias。
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 数据平面 ================= -->
+<section id="datapath" class="wrap">
+  <div class="sec-head">
+    <span class="sec-num">04</span>
+    <h2>数据平面：大请求如何被切片与分发</h2>
+    <p>以 RDMA/UB 为例；TCP 后端则是“线程池 + 对端 RPC”。</p>
+  </div>
+  <div class="rule"></div>
+
+  <div class="pipeline">
+    <div class="pipe-step"><b>1. 请求合并</b><span>连续小请求合并为一个物理 owner，减少 WQE 数。</span></div>
+    <div class="pipe-arrow">→</div>
+    <div class="pipe-step"><b>2. 切片</b><span>大请求切成 slice，每个 slice 独立选设备与重试。</span></div>
+    <div class="pipe-arrow">→</div>
+    <div class="pipe-step"><b>3. DeviceSelector</b><span>按 EWMA 预测完成时间 + NUMA tier 权重给每个 NIC 打分。</span></div>
+    <div class="pipe-arrow">→</div>
+    <div class="pipe-step"><b>4. 优先级队列</b><span>每个 worker 按 HIGH / MEDIUM / LOW 严格顺序取任务。</span></div>
+    <div class="pipe-arrow">→</div>
+    <div class="pipe-step"><b>5. Post / 完成</b><span>投递 WQE 或 RPC；CQ 轮询后更新 EWMA 和任务状态。</span></div>
+  </div>
+
+  <div class="grid g3" style="margin-top:16px">
+    <div class="card">
+      <h3>为什么不用静态 striping？</h3>
+      <p>静态多 rail 会让一条拥塞链路拖慢整个请求（head-of-line blocking）。TENT 用完成时间与队列深度做遥测，慢路径自然少分片。</p>
+    </div>
+    <div class="card">
+      <h3>失败如何吞掉？</h3>
+      <p>单条 rail 变慢 → 暂时不往它派 slice；整个后端不可用 → selector 换后端；slice 级重试 + 恢复后重新加入。应用只看到“变慢了一会儿”。</p>
+    </div>
+    <div class="card">
+      <h3>staging 何时出现？</h3>
+      <p>设备内存没有 dma-buf / GPUDirect 路由时，runtime 自动切 host stage buffer，由 ProxyManager 编排“设备→主机→网络→主机→设备”，不需要应用改代码。</p>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 新后端 ================= -->
+<section id="backend" class="wrap">
+  <div class="sec-head">
+    <span class="sec-num">05</span>
+    <h2>实现一个新的 TENT 后端</h2>
+    <p>以新增 <code class="inline">foo</code> 后端为例。核心只有一件事：实现 <code class="inline">Transport</code> 接口；其余是把后端接进编译、加载、注册与选路。</p>
+  </div>
+  <div class="rule"></div>
+
+  <div class="guide-grid">
+    <aside class="side-nav">
+      <a href="#st1"><span>01</span>定义 TransportType</a>
+      <a href="#st2"><span>02</span>声明后端类</a>
+      <a href="#st3"><span>03</span>实现数据路径</a>
+      <a href="#st4"><span>04</span>CMake 与编译开关</a>
+      <a href="#st5"><span>05</span>注册到 loader</a>
+      <a href="#st6"><span>06</span>让内存/选路认识它</a>
+      <a href="#st7"><span>07</span>测试与验证</a>
+    </aside>
+
+    <div>
+      <div class="step-card" id="st1">
+        <div class="step-top"><span class="n">01</span><div><h3>定义 TransportType 与名字</h3><span class="path">include/tent/common/types.h</span></div></div>
+        <p>枚举值必须插在 <code>kNumTransportTypes</code> 哨兵之前；同时补 <code>transportTypeName()</code> 与 <code>parseTransportType()</code>，否则日志、策略 JSON、RPC 元数据都认不出它。</p>
+        <pre class="code"><span class="k">enum</span> TransportType : <span class="k">int</span> {
+    ...
+    MEMFABRIC,
+    FOO,                 <span class="c">// 新增，必须在哨兵之前</span>
+    kNumTransportTypes,  <span class="c">// 保持最后</span>
+};
+
+<span class="k">inline const char</span>* transportTypeName(TransportType type) {
+    ...
+    <span class="k">case</span> FOO: <span class="k">return</span> <span class="s">"foo"</span>;
+}
+
+<span class="k">inline</span> TransportType parseTransportType(<span class="k">const</span> std::string&amp; str) {
+    ...
+    <span class="k">if</span> (str == <span class="s">"foo"</span>) <span class="k">return</span> FOO;
+}</pre>
+        <div class="callout">不要改动已有枚举的数值：buffer/segment 元数据里会序列化 <code>transports</code>，改变顺序会让旧数据错位。</div>
+      </div>
+
+      <div class="step-card" id="st2">
+        <div class="step-top"><span class="n">02</span><div><h3>声明 FooTransport 与 SubBatch</h3><span class="path">include/tent/transport/foo/foo_transport.h</span></div></div>
+        <p><code>SubBatch</code> 是引擎与后端之间的“一批任务容器”。任务数组建议在 <code>allocateSubBatch</code> 时 <code>reserve(max_size)</code>，之后提交阶段只追加、不重分配，保证 worker 持有的指针稳定。</p>
+        <pre class="code"><span class="k">struct</span> FooTask {
+    Request request;
+    BatchID progress_batch_id{0};
+    std::function&lt;<span class="k">void</span>(BatchID)&gt; notify_progress;
+    std::atomic&lt;TransferStatusEnum&gt; status_word{PENDING};
+    std::atomic&lt;size_t&gt; transferred_bytes{0};
+};
+
+<span class="k">struct</span> FooSubBatch : <span class="k">public</span> Transport::SubBatch {
+    std::vector&lt;FooTask&gt; task_list;
+    size_t max_size{0};
+    size_t size() <span class="k">const override</span> { <span class="k">return</span> task_list.size(); }
+};
+
+<span class="k">class</span> FooTransport : <span class="k">public</span> Transport {
+  <span class="k">public</span>:
+    Status install(std::string&amp; local_segment_name,
+                   std::shared_ptr&lt;ControlService&gt; metadata,
+                   std::shared_ptr&lt;Topology&gt; local_topology,
+                   std::shared_ptr&lt;Config&gt; conf = <span class="k">nullptr</span>) <span class="k">override</span>;
+    Status uninstall() <span class="k">override</span>;
+    Status quiesce() <span class="k">override</span>;
+
+    Status allocateSubBatch(SubBatchRef&amp; batch, size_t max_size) <span class="k">override</span>;
+    Status freeSubBatch(SubBatchRef&amp; batch) <span class="k">override</span>;
+    Status submitTransferTasks(SubBatchRef batch,
+                               <span class="k">const</span> std::vector&lt;Request&gt;&amp; request_list) <span class="k">override</span>;
+    Status getTransferStatus(SubBatchRef batch, <span class="k">int</span> task_id,
+                             TransferStatus&amp; status) <span class="k">override</span>;
+
+    Status addMemoryBuffer(BufferDesc&amp; desc, <span class="k">const</span> MemoryOptions&amp; options) <span class="k">override</span>;
+    Status removeMemoryBuffer(BufferDesc&amp; desc) <span class="k">override</span>;
+
+    <span class="k">const char</span>* getName() <span class="k">const override</span> { <span class="k">return</span> <span class="s">"foo"</span>; }
+};</pre>
+        <div class="callout green">能力矩阵必须诚实：<code>dram_to_dram / dram_to_gpu / gpu_to_dram / gpu_to_gpu / dram_to_file / gpu_to_file</code>。selector 会直接用这些位决定能不能选它。</div>
+      </div>
+
+      <div class="step-card" id="st3">
+        <div class="step-top"><span class="n">03</span><div><h3>实现数据路径与提交契约</h3><span class="path">src/transport/foo/foo_transport.cpp</span></div></div>
+        <p>最关键的约束是 <b>all-or-nothing</b>：要么整批接受并调度，要么返回错误且 SubBatch 完全不变。引擎会据此把整批 failover 到另一个后端；如果“部分已调度却返回失败”，同一批数据可能被执行两次。</p>
+        <pre class="code">Status FooTransport::allocateSubBatch(SubBatchRef&amp; batch, size_t max_size) {
+    <span class="k">auto</span>* b = <span class="k">new</span> FooSubBatch();
+    b-&gt;max_size = max_size;
+    b-&gt;task_list.reserve(max_size);   <span class="c">// 指针稳定，提交阶段不再扩容</span>
+    batch = b;
+    <span class="k">return</span> Status::OK();
+}
+
+Status FooTransport::submitTransferTasks(
+        SubBatchRef batch_ref, <span class="k">const</span> std::vector&lt;Request&gt;&amp; reqs) {
+    <span class="k">auto</span>* b = <span class="k">dynamic_cast</span>&lt;FooSubBatch*&gt;(batch_ref);
+    <span class="k">if</span> (!b) <span class="k">return</span> Status::InvalidArgument(<span class="s">"bad sub-batch"</span> LOC_MARK);
+    <span class="k">if</span> (b-&gt;task_list.size() + reqs.size() &gt; b-&gt;max_size)
+        <span class="k">return</span> Status::TooManyRequests(<span class="s">"batch capacity"</span> LOC_MARK);
+
+    <span class="c">// 1) 先全量校验，任何错误都在 dispatch 之前返回</span>
+    <span class="k">for</span> (<span class="k">const auto</span>&amp; r : reqs) {
+        <span class="c">/* 校验区间、权限、设备是否可用；失败直接 return */</span>
+    }
+
+    <span class="c">// 2) 统一追加任务，记录 sub_task_id = 当前 size()</span>
+    size_t first = b-&gt;task_list.size();
+    <span class="k">for</span> (<span class="k">const auto</span>&amp; r : reqs) {
+        b-&gt;task_list.emplace_back();
+        <span class="k">auto</span>&amp; t = b-&gt;task_list.back();
+        t.request = r;
+        t.progress_batch_id = b-&gt;progress_batch_id;
+        t.notify_progress = b-&gt;notify_progress;
+    }
+
+    <span class="c">// 3) 只有这一步之后才允许真正产生 I/O</span>
+    <span class="k">for</span> (size_t i = first; i &lt; b-&gt;task_list.size(); ++i)
+        pool_.enqueue([<span class="k">this</span>, task = &amp;b-&gt;task_list[i]] { run(task); });
+    <span class="k">return</span> Status::OK();
+}
+
+Status FooTransport::getTransferStatus(SubBatchRef batch_ref, <span class="k">int</span> id,
+                                       TransferStatus&amp; st) {
+    <span class="k">auto</span>* b = <span class="k">dynamic_cast</span>&lt;FooSubBatch*&gt;(batch_ref);
+    <span class="k">if</span> (!b || id &lt; 0 || id &gt;= (<span class="k">int</span>)b-&gt;task_list.size())
+        <span class="k">return</span> Status::InvalidArgument(<span class="s">"bad task id"</span> LOC_MARK);
+    <span class="k">auto</span>&amp; t = b-&gt;task_list[id];
+    st.s = t.status_word.load(std::memory_order_acquire);
+    st.transferred_bytes = t.transferred_bytes.load(std::memory_order_acquire);
+    <span class="k">return</span> Status::OK();
+}</pre>
+        <div class="callout red"><b>完成顺序：</b>先 <code>transferred_bytes.store(length)</code>，再 <code>status_word.store(COMPLETED, release)</code>。读端用 acquire 读状态，才能同时看到最终字节数。</div>
+      </div>
+
+      <div class="step-card" id="st4">
+        <div class="step-top"><span class="n">04</span><div><h3>接入 CMake 与编译开关</h3><span class="path">src/transport/foo/CMakeLists.txt · src/transport/CMakeLists.txt · src/CMakeLists.txt · mooncake-common/common.cmake</span></div></div>
+        <p>新后端默认应是“可选”：用 <code>USE_FOO</code> 控制编译，用运行时配置 <code>transports/foo/enable</code> 控制加载。静态库还要加进两个 link group，否则注册代码会链接不到实现。</p>
+        <pre class="code"><span class="c"># src/transport/foo/CMakeLists.txt</span>
+add_library(tent_xport_foo STATIC foo_transport.cpp)
+target_link_libraries(tent_xport_foo PUBLIC tent_common tent_rpc)
+
+<span class="c"># src/transport/CMakeLists.txt</span>
+add_subdirectory(foo)
+<span class="c"># 并把 tent_xport_foo 加进 tent_transport_all 的 foreach 列表</span>
+
+<span class="c"># src/CMakeLists.txt 的 tent_link_group foreach 里同样追加 tent_xport_foo</span>
+
+<span class="c"># mooncake-common/common.cmake</span>
+option(USE_FOO <span class="s">"option for using Foo transport in TENT"</span> OFF)
+<span class="k">if</span>(USE_FOO)
+  add_compile_definitions(USE_FOO)
+  <span class="c"># find_package / find_library / target_link_libraries 按依赖补</span>
+<span class="k">endif</span>()</pre>
+      </div>
+
+      <div class="step-card" id="st5">
+        <div class="step-top"><span class="n">05</span><div><h3>注册到 TransportLoader</h3><span class="path">src/runtime/transport_loader.cpp</span></div></div>
+        <p>loader 是运行时的后端装配点：头文件用 <code>#ifdef USE_FOO</code> 包住，实例按配置开关创建并放进 <code>transport_list_[FOO]</code>。后续 <code>construct()</code> 会统一调用每个后端的 <code>install()</code>。</p>
+        <pre class="code"><span class="c">// 顶部</span>
+<span class="k">#ifdef</span> USE_FOO
+<span class="k">#include</span> <span class="s">"tent/transport/foo/foo_transport.h"</span>
+<span class="k">#endif</span>
+
+<span class="c">// TransferEngineImpl::loadTransports()</span>
+<span class="k">#ifdef</span> USE_FOO
+    <span class="k">if</span> (conf_-&gt;get(<span class="s">"transports/foo/enable"</span>, <span class="k">false</span>))
+        transport_list_[FOO] = std::make_shared&lt;FooTransport&gt;();
+<span class="k">#endif</span></pre>
+        <div class="callout">如果后端依赖硬件，建议像 RDMA/UB 一样再加一道 <code>topology_-&gt;getNicCount(...)</code> 门禁，避免“配置开了但机器上没设备”时构造失败。</div>
+      </div>
+
+      <div class="step-card" id="st6">
+        <div class="step-top"><span class="n">06</span><div><h3>让内存注册与选路认识新后端</h3><span class="path">addMemoryBuffer · getSupportedTransports · 默认策略 · staging 白名单</span></div></div>
+        <p>一个后端“存在”不等于“会被选中”。内存注册时必须把 <code>FOO</code> 写进 <code>BufferDesc::transports</code>，selector 默认才会把它作为候选；同时要在默认偏好列表里给它位置。</p>
+        <pre class="code">Status FooTransport::addMemoryBuffer(BufferDesc&amp; desc,
+                                     <span class="k">const</span> MemoryOptions&amp; options) {
+    desc.transports.push_back(FOO);          <span class="c">// 声明本地 buffer 可被 FOO 搬运</span>
+    desc.transport_attrs[FOO] = <span class="s">"{\"handle\":\"...\"}"</span>;  <span class="c">// 会随 SegmentDesc 发布给对端</span>
+    <span class="k">return</span> Status::OK();
+}
+
+<span class="c">// TransferEngineImpl::getSupportedTransports(UNSPEC)：决定注册时默认登记哪些后端</span>
+<span class="k">if</span> (transport_list_[FOO]) result.push_back(FOO);   <span class="c">// 放在合适的优先级位置</span>
+
+<span class="c">// 若 FOO 能承载主机暂存流量，还要在 staging 候选白名单里加入 FOO</span>
+<span class="c">// transport_selector.cpp: host_staging 分支 / planTransport 的 {RDMA, FABRIC, TCP, HP_TCP}</span></pre>
+        <p style="margin-top:10px">然后在策略 JSON 里显式启用它（不配 policy 时，memory 走 buffer 注册顺序；file 默认 GDS → IOURING）：</p>
+        <pre class="code">{
+  <span class="s">"policy"</span>: [
+    {
+      <span class="s">"name"</span>: <span class="s">"foo_first"</span>,
+      <span class="s">"segment_type"</span>: <span class="s">"memory"</span>,
+      <span class="s">"transports"</span>: [<span class="s">"foo"</span>, <span class="s">"rdma"</span>, <span class="s">"tcp"</span>],
+      <span class="s">"devices"</span>: []
+    }
+  ]
+}</pre>
+        <div class="callout red">策略里的 <code>transports</code> 一旦非空，就<b>整体替换</b> buffer 注册列表，而不是追加。想让 foo 参与，必须把希望保留的后端都列出来。</div>
+      </div>
+
+      <div class="step-card" id="st7">
+        <div class="step-top"><span class="n">07</span><div><h3>测试与验证清单</h3><span class="path">tests/foo_transport_test.cpp · tests/CMakeLists.txt</span></div></div>
+        <p>至少覆盖：注册/注销生命周期、all-or-nothing 提交、状态发布顺序、并发提交、析构前排空。能起两个引擎的，再补一个真实端到端读写。</p>
+        <pre class="code">add_executable(tent_foo_transport_test foo_transport_test.cpp)
+target_link_libraries(tent_foo_transport_test
+                      PRIVATE gtest gtest_main tent_link_group glog::glog)
+target_include_directories(tent_foo_transport_test
+                           PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include)
+add_test(NAME tent_foo_transport_test COMMAND tent_foo_transport_test)</pre>
+        <div class="callout green">验收顺序建议：<b>单元测试</b>（无硬件）→ <b>双进程本机</b>（SHM/loopback）→ <b>跨机</b>（真实链路）→ <b>故障注入</b>（断链/超时/部分失败）→ <b>策略验证</b>（确认日志里确实选中了 foo）。</div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ================= 契约 ================= -->
+<section id="contract" class="wrap">
+  <div class="sec-head">
+    <span class="sec-num">06</span>
+    <h2>Transport 接口契约速查</h2>
+    <p>来自 <code class="inline">include/tent/runtime/transport.h</code>。标“必须”的方法不做，后端无法工作。</p>
+  </div>
+  <div class="rule"></div>
+
+  <div class="card" style="overflow-x:auto">
+    <table class="contract">
+      <tr><th>方法</th><th>级别</th><th>语义与陷阱</th></tr>
+      <tr>
+        <td><code>install / uninstall</code></td>
+        <td><span class="tagreq must">必须</span></td>
+        <td>保存 ControlService、Topology、Config；注册 notify 回调；设置 <code>caps</code>。install 失败时引擎会跳过该后端（显式必需的 HP_TCP 例外）。</td>
+      </tr>
+      <tr>
+        <td><code>quiesce()</code></td>
+        <td><span class="tagreq must">必须</span></td>
+        <td>在 buffer registry 销毁前排空异步工作。关闭顺序通常是 <code>uninstall → quiesce</code>，要幂等、可重复调用。</td>
+      </tr>
+      <tr>
+        <td><code>allocateSubBatch / freeSubBatch</code></td>
+        <td><span class="tagreq must">必须</span></td>
+        <td>按 <code>max_size</code> 预分配；每个 batch 每种 transport 各创建一个。free 时不能还有 worker 持有裸指针。</td>
+      </tr>
+      <tr>
+        <td><code>submitTransferTasks</code></td>
+        <td><span class="tagreq must">必须</span></td>
+        <td><b>All-or-nothing</b>：先全量校验再调度；失败返回时 SubBatch 不得新增任务。任务追加顺序决定后续 <code>sub_task_id</code>。</td>
+      </tr>
+      <tr>
+        <td><code>getTransferStatus</code></td>
+        <td><span class="tagreq must">必须</span></td>
+        <td>只读、可重复轮询；<code>transferred_bytes</code> 必须在 COMPLETED 之前可见。终态要稳定，不得反复横跳。</td>
+      </tr>
+      <tr>
+        <td><code>retryTransferTask</code></td>
+        <td><span class="tagreq opt">可选</span></td>
+        <td>用于同后端内的“刷新元数据后重试”（如 HP_TCP 的 NeedsRefreshCache 路径）。跨后端重试由引擎 failover 负责。</td>
+      </tr>
+      <tr>
+        <td><code>addMemoryBuffer / removeMemoryBuffer</code></td>
+        <td><span class="tagreq must">必须</span></td>
+        <td>把本后端登记进 <code>desc.transports</code>，需要的远端寻址信息写进 <code>transport_attrs</code>（会序列化进 SegmentDesc）。</td>
+      </tr>
+      <tr>
+        <td><code>supportNotification / send / receive</code></td>
+        <td><span class="tagreq opt">可选</span></td>
+        <td>事件通知通道。不支持就返回 false / NotImplemented；引擎会回退到控制面 RPC。</td>
+      </tr>
+      <tr>
+        <td><code>capabilities()</code></td>
+        <td><span class="tagreq must">必须</span></td>
+        <td>selector 的硬门禁：内存类型组合、host staging、same_machine 判断都依赖它。过度声明会“选中但跑不通”。</td>
+      </tr>
+      <tr>
+        <td><code>supportsCancellation / cancel</code></td>
+        <td><span class="tagreq opt">可选</span></td>
+        <td>只能阻止“尚未到达设备”的工作；已投递的设备工作仍可能完成，调用方必须继续轮询到终态。</td>
+      </tr>
+      <tr>
+        <td><code>getEstimatedBandwidth / getNicLoadStats</code></td>
+        <td><span class="tagreq opt">可选</span></td>
+        <td>供遥测与 deadline 预测使用；不实现就返回 -1 / 空。</td>
+      </tr>
+    </table>
+  </div>
+</section>
+
+<!-- ================= 避坑 ================= -->
+<section id="pitfalls" class="wrap">
+  <div class="sec-head">
+    <span class="sec-num">07</span>
+    <h2>最容易踩的 8 个坑</h2>
+    <p>多数“后端写完了但没生效 / 偶发重复拷贝 / 析构崩溃”都能归到这里。</p>
+  </div>
+  <div class="rule"></div>
+
+  <div class="pitfalls">
+    <div class="pitfall"><h4>1. 只写了类，没加进 getSupportedTransports</h4><p>带 UNSPEC 注册内存时，默认偏好列表是硬编码的。新后端不在列表里，<code>BufferDesc::transports</code> 就不会包含它，selector 永远选不到。</p></div>
+    <div class="pitfall"><h4>2. 能力矩阵过度声明</h4><p>声称支持 <code>gpu_to_gpu</code>，selector 会把设备内存直接交给它；实际没有 dma-buf/GPUDirect，运行时报错或拷错。</p></div>
+    <div class="pitfall"><h4>3. submit 部分成功后返回错误</h4><p>违反 all-or-nothing，引擎会整批 failover；已调度的前缀被另一个后端再执行一次，产生重复写。</p></div>
+    <div class="pitfall"><h4>4. 先发 COMPLETED，后写 transferred_bytes</h4><p>轮询方在 acquire 读状态时可能拿到 0 字节。正确顺序是先写字节，再 release 发布终态。</p></div>
+    <div class="pitfall"><h4>5. SubBatch 扩容导致指针失效</h4><p>提交时把 <code>&amp;task_list.back()</code> 交给线程，之后 vector 再扩容就会悬空。必须预留 <code>max_size</code>，或改为按索引取任务。</p></div>
+    <div class="pitfall"><h4>6. quiesce 没排空就 free</h4><p>buffer registry 已注销，后台线程还在用旧句柄，析构时 UAF。quiesce 要停在途、join 线程，再释放资源。</p></div>
+    <div class="pitfall"><h4>7. 策略 transports 非空却漏列后端</h4><p>非空列表会整体替换 buffer 注册列表。只写 <code>["foo"]</code> 会让 RDMA/TCP 全部退出候选，失败后也没有 fallback。</p></div>
+    <div class="pitfall"><h4>8. 忘记 transport_attrs 的远端可见性</h4><p>远端要寻址你的 buffer，必须通过 SegmentDesc 里可序列化的 <code>transport_attrs</code> 发布；只存在本地对象里对端读不到。</p></div>
+  </div>
+</section>
+
+<!-- ================= 源码地图 ================= -->
+<section id="map" class="wrap">
+  <div class="sec-head">
+    <span class="sec-num">08</span>
+    <h2>关键源码地图</h2>
+    <p>按“请求路径 → 接口 → 参考实现 → 设计文档”顺序阅读。</p>
+  </div>
+  <div class="rule"></div>
+
+  <div class="card" style="overflow-x:auto">
+    <table class="contract map-table">
+      <tr><th>关注点</th><th>位置</th></tr>
+      <tr><td>公共类型 / TransportType</td><td><a href="file:///home/qiuruiqi/prj/Mooncake/mooncake-transfer-engine/tent/include/tent/common/types.h">include/tent/common/types.h</a></td></tr>
+      <tr><td>Transport 接口契约</td><td><a href="file:///home/qiuruiqi/prj/Mooncake/mooncake-transfer-engine/tent/include/tent/runtime/transport.h">include/tent/runtime/transport.h</a></td></tr>
+      <tr><td>请求入口 / 合并 / 提交 / 轮询</td><td><a href="file:///home/qiuruiqi/prj/Mooncake/mooncake-transfer-engine/tent/src/runtime/transfer_engine_impl.cpp">src/runtime/transfer_engine_impl.cpp</a></td></tr>
+      <tr><td>选路策略与 capability 门禁</td><td><a href="file:///home/qiuruiqi/prj/Mooncake/mooncake-transfer-engine/tent/src/runtime/transport_selector.cpp">src/runtime/transport_selector.cpp</a></td></tr>
+      <tr><td>后端装配 / 加载开关</td><td><a href="file:///home/qiuruiqi/prj/Mooncake/mooncake-transfer-engine/tent/src/runtime/transport_loader.cpp">src/runtime/transport_loader.cpp</a></td></tr>
+      <tr><td>最简参考实现（RPC 型）</td><td><a href="file:///home/qiuruiqi/prj/Mooncake/mooncake-transfer-engine/tent/src/transport/tcp/tcp_transport.cpp">src/transport/tcp/tcp_transport.cpp</a></td></tr>
+      <tr><td>硬件型参考实现（多 rail）</td><td><a href="file:///home/qiuruiqi/prj/Mooncake/mooncake-transfer-engine/tent/src/transport/ub/ub_transport.cpp">src/transport/ub/ub_transport.cpp</a></td></tr>
+      <tr><td>构建链接组</td><td><a href="file:///home/qiuruiqi/prj/Mooncake/mooncake-transfer-engine/tent/src/CMakeLists.txt">src/CMakeLists.txt</a> · <a href="file:///home/qiuruiqi/prj/Mooncake/mooncake-transfer-engine/tent/src/transport/CMakeLists.txt">src/transport/CMakeLists.txt</a></td></tr>
+      <tr><td>设计文档</td><td><a href="file:///home/qiuruiqi/prj/Mooncake/docs/source/design/tent/overview.md">overview.md</a> · <a href="file:///home/qiuruiqi/prj/Mooncake/docs/source/design/tent/transport-selector.md">transport-selector.md</a> · <a href="file:///home/qiuruiqi/prj/Mooncake/docs/source/design/tent/slice-spraying.md">slice-spraying.md</a> · <a href="file:///home/qiuruiqi/prj/Mooncake/docs/source/design/tent/failover.md">failover.md</a></td></tr>
+    </table>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <span>TENT 路径图解 · 基于当前仓库实现整理（runtime / transport 接口）</span>
+    <span>提示：本页为单文件 HTML，直接双击打开即可；也可在仓库根目录运行 <code class="inline">python3 -m http.server</code> 后访问。</span>
+  </div>
+</footer>
+
+<script>
+(function () {
+  "use strict";
+
+  /* ---------------- 架构图交互 ---------------- */
+  var archInfo = document.getElementById("archInfo");
+  document.querySelectorAll(".arch-node").forEach(function (node) {
+    node.addEventListener("click", function () {
+      var title = node.getAttribute("data-title") || "模块";
+      var info = node.getAttribute("data-info") || "";
+      archInfo.innerHTML = "<b style='color:#e0f2fe'>" + title + "</b>：" + info;
+    });
+  });
+
+  /* ---------------- 时序图 ---------------- */
+  var seqMsgs = Array.prototype.slice.call(document.querySelectorAll(".seq-svg [data-step]"));
+  var seqText = document.getElementById("seqText");
+  var seqIdx = document.getElementById("seqIdx");
+  var seqCount = document.getElementById("seqCount");
+  var seqPlayBtn = document.getElementById("seqPlay");
+  var seqTimer = null;
+  var seqCursor = -1;
+
+  var seqDesc = [
+    "应用提交声明式请求：opcode、source、target_id、target_offset、length；可选 priority、intent_type、transport_hint、deadline_ns。此时还没有任何后端被指定。",
+    "引擎先校验 transport_hint 是否存在于已加载后端并可用；然后按 merge_requests 配置合并连续、可合并的请求，得到一个或多个物理 owner task。",
+    "引擎向控制面查询目标段：优先读本地缓存，未命中则刷新。拿到 SegmentDesc 后才能知道目标 buffer 的区间、位置类型和对端 RPC 地址。",
+    "SegmentDesc 返回 buffer 列表、每段 location（cpu/cuda/npu/xpu）、device 信息与 rpc_server_addr。它们是选路与后续寻址的输入。",
+    "构造 SelectionContext（segment_type、same_machine、local/remote 内存类型、buffer_transports、size、priority、intent、policy_name），交给 TransportSelector。",
+    "selector 按 JSON 顺序匹配 policy，取 transports 候选列表、device_mask、qp_pool、staging_params；若需要 staging，后续由 ProxyManager 接手。",
+    "引擎为该 Batch 的该 transport 懒创建 SubBatch：一次 reserve 足够容量，之后提交只追加不扩容，保证 worker 指针稳定。",
+    "引擎把请求交给后端。RDMA/UB 会按 (device_mask, qp_pool) 分成同构小组；后端必须整批接受或整批拒绝（all-or-nothing）。",
+    "后端内部完成真正的调度：RDMA/UB 切片、按 EWMA + NUMA 选 rail、投递 WQE；TCP 把任务丢进线程池并调用对端 SendData/RecvData。",
+    "执行平面回传完成：CQ 轮询到 CQE，或线程完成 RPC 调用。后端先写 transferred_bytes，再发布 COMPLETED。",
+    "调用方轮询或同步等待；引擎按 task_id 找到物理 owner，再读取对应 SubBatch 的传输状态。",
+    "引擎向 transport 查询该 sub_task_id 的状态。合并产生的 derived alias 会复用物理 owner 的状态，不会重复查询。",
+    "返回终态与字节数。成功后 Batch/SubBatch 可被回收；失败则按策略进入 failover 或直接返回错误。",
+    "失败分支：引擎递增 xport_priority，重新选下一个候选 transport（hint 明确 pin 的后端会被排除，避免回到刚失败的后端），然后重新 allocate/submit。"
+  ];
+
+  function renderSeq(n) {
+    seqCursor = n;
+    seqMsgs.forEach(function (m) {
+      var s = parseInt(m.getAttribute("data-step"), 10);
+      m.classList.toggle("active", s === n + 1);
+      m.classList.toggle("done", s <= n);
+    });
+    if (n < 0) {
+      seqIdx.textContent = "–";
+      seqText.innerHTML = "点击“播放”或“下一步”，查看每个阶段在代码里实际做什么。";
+      seqCount.textContent = "0 / " + seqDesc.length;
+    } else {
+      seqIdx.textContent = String(n + 1);
+      seqText.innerHTML = "<b>步骤 " + (n + 1) + "：</b>" + seqDesc[n];
+      seqCount.textContent = (n + 1) + " / " + seqDesc.length;
+    }
+  }
+
+  function stopSeq() {
+    if (seqTimer) { clearInterval(seqTimer); seqTimer = null; }
+    seqPlayBtn.textContent = "▶ 播放";
+  }
+
+  seqPlayBtn.addEventListener("click", function () {
+    if (seqTimer) { stopSeq(); return; }
+    if (seqCursor >= seqDesc.length - 1) renderSeq(-1);
+    seqPlayBtn.textContent = "❚❚ 暂停";
+    seqTimer = setInterval(function () {
+      if (seqCursor >= seqDesc.length - 1) { stopSeq(); return; }
+      renderSeq(seqCursor + 1);
+    }, 1400);
+    renderSeq(seqCursor + 1);
+  });
+  document.getElementById("seqPrev").addEventListener("click", function () {
+    stopSeq();
+    renderSeq(Math.max(-1, seqCursor - 1));
+  });
+  document.getElementById("seqNext").addEventListener("click", function () {
+    stopSeq();
+    renderSeq(Math.min(seqDesc.length - 1, seqCursor + 1));
+  });
+  document.getElementById("seqReset").addEventListener("click", function () {
+    stopSeq();
+    renderSeq(-1);
+  });
+
+  /* ---------------- 流程图 ---------------- */
+  var flowNodes = Array.prototype.slice.call(document.querySelectorAll("#flowList .flow-node"));
+  var flowCount = document.getElementById("flowCount");
+  var flowPlayBtn = document.getElementById("flowPlay");
+  var flowTimer = null;
+  var flowCursor = -1;
+
+  function renderFlow(n) {
+    flowCursor = n;
+    flowNodes.forEach(function (node) {
+      var s = parseInt(node.getAttribute("data-step"), 10);
+      node.classList.toggle("active", s === n);
+      node.classList.toggle("done", s < n);
+    });
+    flowCount.textContent = (n < 0 ? 0 : n + 1) + " / " + flowNodes.length;
+  }
+
+  function stopFlow() {
+    if (flowTimer) { clearInterval(flowTimer); flowTimer = null; }
+    flowPlayBtn.textContent = "▶ 播放流程";
+  }
+
+  flowPlayBtn.addEventListener("click", function () {
+    if (flowTimer) { stopFlow(); return; }
+    if (flowCursor >= flowNodes.length - 1) renderFlow(-1);
+    flowPlayBtn.textContent = "❚❚ 暂停";
+    flowTimer = setInterval(function () {
+      if (flowCursor >= flowNodes.length - 1) { stopFlow(); return; }
+      renderFlow(flowCursor + 1);
+    }, 1500);
+    renderFlow(flowCursor + 1);
+  });
+  document.getElementById("flowNext").addEventListener("click", function () {
+    stopFlow();
+    renderFlow(Math.min(flowNodes.length - 1, flowCursor + 1));
+  });
+  document.getElementById("flowReset").addEventListener("click", function () {
+    stopFlow();
+    renderFlow(-1);
+  });
+
+  /* ---------------- 初始状态 ---------------- */
+  renderSeq(-1);
+  renderFlow(-1);
+})();
+</script>
+</body>
+</html>

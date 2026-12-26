@@ -1,8 +1,8 @@
-# RFC: Introduce the UBDIO Transport to Support NPU Direct NVMe-oF Storage for Ascend 910/950 and Future UB-Interconnect UB_SSD
+# RFC: Introduce the UBDIO Transport to Support NPU Direct NVMe-oF Storage for Ascend 950
 
 ## 1. Introduction
 
-This RFC proposes adding a UBDIO transport capability to the Mooncake Transfer Engine for **Ascend 910/950 chips and future UB-interconnect UB_SSD scenarios**: Ascend NPUs use the UBDIO user-space library to initiate DMA directly between NPU HBM and NVMe-oF block devices accessed over the UB interconnect, extending the remote SSD capacity of the KV Cache.
+This RFC proposes adding a UBDIO transport capability to the Mooncake Transfer Engine for **Ascend 950 chips**: Ascend NPUs use the UBDIO user-space library to initiate DMA directly between NPU HBM and NVMe-oF block devices accessed over the UB interconnect, extending the remote SSD capacity of the KV Cache.
 
 The naming and scope conventions are as follows:
 
@@ -17,14 +17,16 @@ This proposal is enabled by the independent compile switch `USE_UBDIO` and does 
 
 ### 2.1 UBDIO Capabilities
 
-UBDIO is the NPU direct-storage user-space library for the Ascend platform (this proposal is aimed at 910/950 chips and future UB-interconnect UB_SSD scenarios), analogous to NVIDIA GDS: it offloads data movement between NPU HBM and NVMe devices to hardware DMA, avoiding host memory staging.
+UBDIO is the NPU direct-storage user-space library for the Ascend platform (this proposal targets 950 chips), analogous to NVIDIA GDS: it offloads data movement between NPU HBM and NVMe devices to hardware DMA, avoiding host memory staging.
 
 The UBDIO block-device interface capabilities are:
 
-- **Process-level lifecycle**: `ubdio_init` / `ubdio_deinit`; the device context is identified from buffer attributes, so a device ID is no longer passed on every I/O call;
-- **Memory registration**: `ubdio_buf_register` / `ubdio_buf_deregister`, supporting NPU HBM and Host DDR;
-- **File/block-device registration**: `ubdio_file_register` / `ubdio_file_deregister`, constructing a UBDIO file handle from an fd;
-- **Asynchronous channel I/O**: `ubdio_aio_channel_create` / `ubdio_aio_submit` / `ubdio_aio_poll` / `ubdio_aio_wait` / `ubdio_aio_drain` / `ubdio_aio_channel_destroy`;
+- **Process-level lifecycle**: `UBDIO_DriverOpen` / `UBDIO_DriverClose`; `UBDIO_DriverOpen` no longer accepts a device ID parameter, and the device context is identified from buffer attributes;
+- **Memory registration**: `UBDIO_BufRegister` / `UBDIO_BufDeregister`, supporting NPU HBM and Host DDR;
+- **File/block-device registration**: `UBDIO_FileRegister` / `UBDIO_FileDeregister`, constructing a UBDIO file handle from an fd;
+- **Synchronous read/write**: `UBDIO_Read` / `UBDIO_Write`, providing single-request synchronous read/write; the transport data path primarily uses the batch asynchronous interfaces;
+- **Batch channel and submission**: `UBDIO_BatchIOSetup` / `UBDIO_BatchIOSubmit` / `UBDIO_BatchIODestroy`;
+- **Completion query and drain**: `UBDIO_BatchIOGetStatus` / `UBDIO_BatchIOPoll` / `UBDIO_BatchIOAvailable` / `UBDIO_BatchIODrain`, respectively used to wait for/obtain completion status, poll completion events, query reclaimable completions, and cancel/drain in-flight requests;
 - **Batch request model**: a request consists of a block-device handle, an opcode, multiple `{buf, device_offset, length}` items, and `user_data`; completion events return the result and error code through `user_data`.
 
 UBDIO channels are **thread-exclusive and bound to a single block-device handle**; this constraint directly determines the file-context, worker, and queue model of `ubdio`.
@@ -44,7 +46,7 @@ Therefore, the block-device direct-storage capability should be extracted into a
 | GDS branch | NVIDIA GPU, Classic TE | cuFile / GDS | GPU/CPU ↔ file | `USE_NVMEOF` |
 | SPDK NoF | NVIDIA/SPDK, Store layer | SPDK user-space driver | DRAM ↔ NoF SSD | `USE_NOF` |
 | TENT UB | Host/device network, TENT memory segment | URMA/UB | Memory ↔ memory | `USE_UB` |
-| **This proposal: UBDIO** | **Ascend 910/950 chips and future UB-interconnect UB_SSD, Classic TE and TENT** | **UBDIO** | **NPU HBM / Host DDR ↔ (over UB interconnect) NVMe-oF block device** | **`USE_UBDIO`** |
+| **This proposal: UBDIO** | **Ascend 950 chips, Classic TE and TENT** | **UBDIO** | **NPU HBM / Host DDR ↔ (over UB interconnect) NVMe-oF block device** | **`USE_UBDIO`** |
 
 UBDIO and TENT's `UB` transport serve different scenarios: the former is a storage-segment transport (TENT `SegmentType::File`; block-device paths in this proposal), while the latter is a memory-segment (`SegmentType::Memory`) network transport; they are independent in TransportType, configuration, and selection.
 
@@ -97,20 +99,21 @@ UBDIO serves as the shared code module for both (independent directory/namespace
 
 | Capability | UBDIO API | Responsibility |
 |---|---|---|
-| Lifecycle | `ubdio_init` / `ubdio_deinit` | Process-level reference-counted management; initialize on first use, deinitialize after all channels are destroyed; manage ACL device context |
-| Memory registration | `ubdio_buf_register` / `ubdio_buf_deregister` | Maintain local buffer registration state and reference counts for sharing across engines/transports |
-| File registration | `ubdio_file_register` / `ubdio_file_deregister` | Open a local block-device fd and cache/manage UBDIO file handles |
-| Async channel | `ubdio_aio_channel_create` / `ubdio_aio_channel_destroy` | Lazily create a channel per worker thread; each channel belongs to the creating thread and serves a single block-device handle |
-| Batch submission | `ubdio_aio_submit` | Convert batch descriptors into UBDIO batch requests and handle `-EAGAIN` backpressure |
-| Completion reclamation | `ubdio_aio_poll` / `ubdio_aio_wait` / `ubdio_aio_drain` | Reclaim completion events and fill in task status; drain channels before teardown |
+| Lifecycle | `UBDIO_DriverOpen` / `UBDIO_DriverClose` | Process-level reference-counted management; initialize on first use, deinitialize after all channels are destroyed; manage ACL device context; `UBDIO_DriverOpen` does not accept a device ID parameter |
+| Memory registration | `UBDIO_BufRegister` / `UBDIO_BufDeregister` | Maintain local buffer registration state and reference counts for sharing across engines/transports |
+| File registration | `UBDIO_FileRegister` / `UBDIO_FileDeregister` | Open a local block-device fd and cache/manage UBDIO file handles |
+| Synchronous read/write | `UBDIO_Read` / `UBDIO_Write` | Single-request synchronous read/write; the transport data path uses the batch asynchronous interfaces |
+| Batch channel | `UBDIO_BatchIOSetup` / `UBDIO_BatchIODestroy` | Lazily create a batch channel per worker thread; each channel belongs to the creating thread and serves a single block-device handle |
+| Batch submission | `UBDIO_BatchIOSubmit` | Convert batch descriptors into UBDIO batch requests and handle `-EAGAIN` backpressure |
+| Completion reclamation | `UBDIO_BatchIOGetStatus` / `UBDIO_BatchIOPoll` / `UBDIO_BatchIOAvailable` / `UBDIO_BatchIODrain` | `GetStatus` waits for/obtains completion status, `Poll` reclaims completion events and fills in task status, `Available` queries reclaimable completions, and `Drain` cancels/drains in-flight requests; drain channels before teardown |
 
 ### 4.2 Execution Model
 
 **Initialization and device context**
 
 - UBDIO initialization is process-level; `ubdio` uses reference counting for initialization and buffer registration, supporting multiple transport instances in one process;
-- If no device is explicitly configured, the current device is obtained through ACL; worker threads bind the same device context before using UBDIO;
-- All channels must be drained and destroyed before `ubdio_deinit` and buffer deregistration.
+- `UBDIO_DriverOpen` does not accept a device ID parameter, and the device context is identified from buffer attributes; if no device is explicitly configured, the current device is obtained through ACL, and worker threads bind the same device context before using UBDIO;
+- All batch channels must be drained via `UBDIO_BatchIODrain` and destroyed via `UBDIO_BatchIODestroy` before `UBDIO_DriverClose` and buffer deregistration.
 
 **Files and handles**
 
@@ -129,7 +132,7 @@ UBDIO serves as the shared code module for both (independent directory/namespace
 - On channel creation failure or hard submission errors, tasks in the affected range are marked failed without blocking other descriptors;
 - Before a batch is released, all its requests must have reached a terminal state to prevent completion events from writing into a released descriptor;
 - Worker threads drain and destroy their thread-exclusive channels before returning;
-- The shutdown order is unified as: stop workers and drain channels → deregister files/buffers → `ubdio_deinit`.
+- The shutdown order is unified as: stop workers and drain batch channels → deregister files/buffers → `UBDIO_DriverClose`.
 
 ## 5. Classic TE: UBDIO transport
 
@@ -161,9 +164,9 @@ sequenceDiagram
     T->>W: Enqueue descriptor by block-device handle
     T-->>App: Status::OK
     W->>U: Submit undispatched items via thread-exclusive channel
-    U->>U: ubdio_aio_submit, reclaim completions and retry if needed
+    U->>U: UBDIO_BatchIOSubmit, reclaim completions and retry if needed
     U-->>W: Completion event
-    W->>U: ubdio_aio_poll to fill task status
+    W->>U: UBDIO_BatchIOPoll to fill task status
     App->>T: getTransferStatus
     T->>U: Read task status
     T-->>App: WAITING / COMPLETED / FAILED
@@ -199,18 +202,18 @@ TENT's runtime uniformly handles request merging, transport selection, slicing, 
 - **allocateSubBatch / freeSubBatch**: on allocation, a SubBatch reserves `max_size` task slots; submission only appends tasks and keeps task addresses stable; `size()` returns the number of appended tasks; all tasks must be terminal before release.
 - **submitTransferTasks (all-or-nothing)**: all validation (capacity, segment type, file path, alignment, memory registration state, block-device handle availability) completes before submission; on validation failure, no task is appended and no I/O is generated; on success, tasks are appended and scheduled in request order. This guarantees TENT can safely fail over to another backend without duplicate execution.
 - **getTransferStatus**: read-only and repeatable; writes `transferred_bytes` before publishing `TransferStatusEnum::COMPLETED`; terminal states are stable and never regress.
-- **addMemoryBuffer / removeMemoryBuffer**: for local buffers accessible to UBDIO (NPU HBM, Host DDR), call `ubdio_buf_register`/`ubdio_buf_deregister` and register `UBDIO` in the buffer's available transports; declare no capability for other locations.
+- **addMemoryBuffer / removeMemoryBuffer**: for local buffers accessible to UBDIO (NPU HBM, Host DDR), call `UBDIO_BufRegister`/`UBDIO_BufDeregister` and register `UBDIO` in the buffer's available transports; declare no capability for other locations.
 - **Status publication**: completion status filled in by `ubdio` maps to TENT's `TransferStatusEnum`, converting completion events into task terminal states for TENT polling and failover.
 
 ## 7. Measurements
 
-The following measurements were obtained in a **950DT + UB_SSD** environment with the **GLM5.3 w4a4c8** workload; the DDR baseline uses `Ascend_Direct_Transport`, and UB_SSD is this proposal's UBDIO block-device path.
+The following measurements were obtained in a **950DT** environment with the **GLM5.3 w4a4c8** workload; the DDR baseline uses `Ascend_Direct_Transport`, and UBDIO is this proposal's block-device path.
 
 ### 7.1 End-to-End Performance
 
-At equal capacity, UB_SSD's mean TTFT is 44.42% lower than DDR's with throughput (TPS including cached) up 31.53%; compared with DDR+SSD, TTFT is 61.25% lower with throughput (TPS including cached) up 67.05%.
+At equal capacity, UBDIO's mean TTFT is 44.42% lower than DDR's with throughput (TPS including cached) up 31.53%; compared with DDR+SSD, TTFT is 61.25% lower with throughput (TPS including cached) up 67.05%.
 
-| Metric | DDR | DDR+SSD | UB_SSD |
+| Metric | DDR | DDR+SSD | UBDIO |
 |---|---:|---:|---:|
 | TTFT mean (s) | 12.60 | 18.07 | 7.00 |
 | Hit rate (%) | 98.96 | 98.95 | 98.96 |
@@ -218,7 +221,7 @@ At equal capacity, UB_SSD's mean TTFT is 44.42% lower than DDR's with throughput
 | TPS (incl. cached) | 206,838 | 162,857 | 272,054 |
 | TPS (excl. cached) | 1,655 | 1,308 | 2,179 |
 
-| Comparison | UB_SSD vs DDR+SSD | UB_SSD vs DDR |
+| Comparison | UBDIO vs DDR+SSD | UBDIO vs DDR |
 |---|---:|---:|
 | TTFT reduction | 61.25% | 44.42% |
 | Hit rate difference (pp) | 0.00 | -0.00 |
@@ -226,11 +229,11 @@ At equal capacity, UB_SSD's mean TTFT is 44.42% lower than DDR's with throughput
 | TPS (excl. cached) improvement | 66.54% | 31.67% |
 | QPS improvement | 66.13% | 31.50% |
 
-UB_SSD's performance advantage over DDR mainly comes from higher bandwidth utilization; their hit rates are essentially equal.
+UBDIO's performance advantage over DDR mainly comes from higher bandwidth utilization; their hit rates are essentially equal.
 
 ### 7.2 Mooncake Benchmark Transfer Performance
 
-Requests are constructed according to the GLM5.3 w4a4c8 model workload (equivalent to 83968B/slice). Mooncake benchmark compares the put/get performance of DDR (`Ascend_Direct_Transport`) and UB_SSD (the `ubdio` block-device path):
+Requests are constructed according to the GLM5.3 w4a4c8 model workload (equivalent to 83968B/slice). Mooncake benchmark compares the put/get performance of DDR (`Ascend_Direct_Transport`) and the UBDIO block-device path:
 
 | Transport | Mode | Number of keys | Total slices | total submit (ms) | total completion (ms) | Read/write bandwidth (GB/s) |
 |---|---|---:|---:|---:|---:|---:|
@@ -244,18 +247,18 @@ Requests are constructed according to the GLM5.3 w4a4c8 model workload (equivale
 | DDR | get | 100 | 12,000 | 2.00 | 65.40 | 14.35 |
 | DDR | get | 1,000 | 120,000 | 24.00 | 696.40 | 13.48 |
 | DDR | get | 2,737 | 328,440 | 71.50 | 1,677.00 | 15.32 |
-| UB_SSD | put | 1 | 120 | 0.97 | 94.54 | 0.10 |
-| UB_SSD | put | 50 | 6,000 | 2.89 | 102.46 | 4.58 |
-| UB_SSD | put | 100 | 12,000 | 6.26 | 139.94 | 6.71 |
-| UB_SSD | put | 1,000 | 120,000 | 38.88 | 370.60 | 25.32 |
-| UB_SSD | put | 2,737 | 328,440 | 106.78 | 756.41 | 33.96 |
-| UB_SSD | get | 1 | 120 | 0.06 | 3.84 | 2.44 |
-| UB_SSD | get | 50 | 6,000 | 1.45 | 15.66 | 29.97 |
-| UB_SSD | get | 100 | 12,000 | 3.04 | 28.22 | 33.25 |
-| UB_SSD | get | 1,000 | 120,000 | 32.60 | 259.41 | 36.18 |
-| UB_SSD | get | 2,737 | 328,440 | 89.44 | 668.55 | 38.42 |
+| UBDIO | put | 1 | 120 | 0.97 | 94.54 | 0.10 |
+| UBDIO | put | 50 | 6,000 | 2.89 | 102.46 | 4.58 |
+| UBDIO | put | 100 | 12,000 | 6.26 | 139.94 | 6.71 |
+| UBDIO | put | 1,000 | 120,000 | 38.88 | 370.60 | 25.32 |
+| UBDIO | put | 2,737 | 328,440 | 106.78 | 756.41 | 33.96 |
+| UBDIO | get | 1 | 120 | 0.06 | 3.84 | 2.44 |
+| UBDIO | get | 50 | 6,000 | 1.45 | 15.66 | 29.97 |
+| UBDIO | get | 100 | 12,000 | 3.04 | 28.22 | 33.25 |
+| UBDIO | get | 1,000 | 120,000 | 32.60 | 259.41 | 36.18 |
+| UBDIO | get | 2,737 | 328,440 | 89.44 | 668.55 | 38.42 |
 
-At small batch sizes (few keys), the per-submission/completion overhead of UB_SSD is more noticeable; as the batch grows, UB_SSD's steady-state bandwidth and completion time become better, reaching 33.96 GB/s and 38.42 GB/s for put/get at 2,737 keys, respectively. UB_SSD's advantage over DDR mainly comes from higher bandwidth utilization.
+At small batch sizes (few keys), the per-submission/completion overhead of UBDIO is more noticeable; as the batch grows, UBDIO's steady-state bandwidth and completion time become better, reaching 33.96 GB/s and 38.42 GB/s for put/get at 2,737 keys, respectively. UBDIO's advantage over DDR mainly comes from higher bandwidth utilization.
 
 ## 8. Follow-up Work
 

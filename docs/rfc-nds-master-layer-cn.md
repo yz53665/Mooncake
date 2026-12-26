@@ -2,7 +2,7 @@
 
 ## 1. 引言
 
-本 RFC 提出面向**昇腾 910/950 芯片以及未来 UB 互联的 UB_SSD 场景**的 Master 层扩展：NPU 经 UBDIO 直接访问远端 NVMe-oF 块设备，多个 client 共享同一物理 SSD segment。当前主线使用统一的 `SegmentPool` 管理 Memory/CXL/NoF 的 segment 生命周期（`RegionKind::NOF`、`NoFRegionDriver`、`RegionCatalog`，见 [#6280](https://github.com/kvcache-ai/Mooncake/pull/6280)）；NoF 心跳默认通过当前 NoF initiator 的 `ProbeSegment` 探测。
+本 RFC 提出面向**昇腾 950 芯片**的 Master 层扩展：NPU 经 UBDIO 直接访问远端 NVMe-oF 块设备，多个 client 共享同一物理 SSD segment。当前主线使用统一的 `SegmentPool` 管理 Memory/CXL/NoF 的 segment 生命周期（`RegionKind::NOF`、`NoFRegionDriver`、`RegionCatalog`，见 [#6280](https://github.com/kvcache-ai/Mooncake/pull/6280)）；NoF 心跳默认通过当前 NoF initiator 的 `ProbeSegment` 探测。
 
 本 RFC 提议在现有统一框架上继续扩展：
 
@@ -39,12 +39,12 @@
 
 | 维度 | SPDK NoF 路线（#1940/#2084） | 本提案（Master 扩展 + UBDIO backend） |
 |---|---|---|
-| 适用硬件 | NVIDIA GPU/SPDK 路径 | 昇腾 910/950 芯片及未来 UB 互联 UB_SSD 场景（UBDIO 路径）/ 复用既有 SPDK 路线 |
+| 适用硬件 | NVIDIA GPU/SPDK 路径 | 昇腾 950 芯片（UBDIO 路径）/ 复用既有 SPDK 路线 |
 | Segment 管理 | 主线统一 `SegmentPool`（NoF RegionDriver）+ 心跳 | 在同一 `SegmentPool` 上扩展 `client_refs` |
 | 多 client 挂载 | 当前单 owner，同 endpoint 返回已存在 | `client_refs` 引用计数，重复挂载仅增引用 |
 | 心跳探针 | 经 `NofRuntime` 当前 initiator 探测（默认 SPDK） | 同一路径，UBDIO 后端接入后由 `UbdioInitiator::ProbeSegment` 探测 |
 | 故障处理 | `PrepareUnmount` 事务 + `ClearInvalidHandlesLocked` | 复用同一链路，故障路径绕过 `client_refs` |
-| 集群级共存 | GPU 节点编译 `USE_NOF` | 昇腾 910/950 及未来 UB 互联 UB_SSD 场景中的 NPU 节点编译 `USE_NOF` + `USE_UBDIO`，共享 master 与 segment pool |
+| 集群级共存 | GPU 节点编译 `USE_NOF` | 昇腾 950 芯片场景中的 NPU 节点编译 `USE_NOF` + `USE_UBDIO`，共享 master 与 segment pool |
 
 ## 3. 总体架构
 
