@@ -176,18 +176,11 @@ flowchart TD
 
 ### 5.1 前后差异
 
-| 方面 | 引入前 | 引入后 |
-|---|---|---|
-| Master segment 管理 | 统一由 `SegmentPool` 管理 Memory/CXL 与存储段，`MountedRegion` 按单 owner `client_id` 记录 | 新增 `RegionKind::UBDIO`、`UbdioRegionDriver`、`UbdioSegment`；UBDIO region 增加 `client_refs` 引用计数，重复挂载只增引用，最后一个引用释放才销毁 |
-| 挂载与卸载 | 同一片段按 `segment.id` 去重，由单一 `client_id` 拥有 | `MountUbdioSegment` 按 `client_id` 记录引用；`UnmountUbdioSegment` 减少引用，归零后执行 `PrepareUnmount` + `Commit`；心跳故障绕过引用清理全部引用 |
-| 心跳与故障处理 | 存储段按固定间隔探测，失败超阈值后卸载 | UBDIO 复用既有心跳参数与 `PrepareUnmount` + `ClearInvalidHandlesLocked` + `Commit` 链路，新增 `UbdioInitiator::ProbeSegment` 与 `UbdioProbeFn` |
-| Client/Store 路径 | 现有 memory/disk 提交路径 | 新增 `UbdioInitiator`、`UbdioWorkerPool` 与 `submitUbdioOperation` 分支，既有 memory/disk 路径不变 |
-| 编译与配置 | 无 UBDIO 相关开关和参数 | `USE_UBDIO` 默认关闭；启用后新增 `ubdio_device_path` 配置与本地设备路径 |
-| 接口与线协议 | 既有 segment RPC 与序列化格式 | 新增 `UbdioSegment`（含 `device_path`）及 UBDIO RPC；需同步 `YLT_REFL`、Rust 绑定、HA/snapshot 与 payload 校验 |
+Master 侧在 `SegmentPool`/`RegionCatalog` 中新增 UBDIO region 与 `client_refs`：重复挂载只增引用，卸载减引用，最后一个引用释放才执行 `PrepareUnmount` + `Commit`，心跳故障路径绕过引用直接清理。新增 `UbdioSegment`（含 `device_path`）及 UBDIO RPC，需同步 `YLT_REFL`、Rust 绑定、HA/snapshot 与 payload 校验。Store 侧新增 `UbdioInitiator`、`UbdioWorkerPool` 与 `submitUbdioOperation` 分支，`USE_UBDIO` 默认关闭，启用后新增 `ubdio_device_path` 配置；既有 Memory/CXL、存储 region 和 memory/disk 提交路径保持不变。
 
 ### 5.2 是否破坏现有结构
 
-不破坏现有结构。本提案为增量扩展：既有 Memory/CXL 与存储 region 的生命周期、默认行为和线协议保持不变，`client_refs` 与引用式卸载仅作用于 UBDIO region；`USE_UBDIO` 默认关闭，未启用时现有结构、接口和请求路径不受影响。启用后仅新增 UBDIO region/RPC 与 Store 路由，现有请求不经过新增逻辑。需要同步新增线协议字段的绑定与编码，并覆盖共享引用计数的并发和故障路径测试。
+不破坏现有结构：`client_refs` 仅作用于 UBDIO region，既有 region 语义、RPC 与默认行为不变；`USE_UBDIO` 默认关闭，未启用时无影响。新增线协议字段需同步绑定与编码，并补充并发和故障测试。
 
 ## 6. 后续工作
 
@@ -199,5 +192,4 @@ flowchart TD
 ## 7. 参考文献
 
 - Mooncake Project Overall Roadmap: https://github.com/kvcache-ai/Mooncake/issues/1883
-- [#3713 原合并 RFC（NPU 直通存储与 Master SSD segment 管理，已关闭）](https://github.com/kvcache-ai/Mooncake/issues/3713)
 - [#6280 统一 Memory/CXL 与存储段到 SegmentPool](https://github.com/kvcache-ai/Mooncake/pull/6280)
